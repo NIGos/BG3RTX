@@ -32,6 +32,8 @@ another card or scene. Everything else of 0.9.6-beta is unchanged: [RELEASE_NOTE
 
 ## Known issues
 
+- On RTX 20, 30 and 40 cards Play can be refused ("... is unavailable on this GPU"). Click your preset once, then press
+  Play. Fixed in 0.9.8-beta.
 - Tested only on an RTX 5090 with driver 621.01. No other card or driver has been tested.
 - There are still no tested video memory recommendations for any card. Start with Low and raise step by step.
 - After a fast zoom out in a large interior, ray-tracing memory stays high for about 15 seconds.

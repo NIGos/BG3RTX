@@ -9,6 +9,7 @@ Fixes
 
 Known
 - Correction to 0.9.6: opacity micromaps (a foliage shadow speed-up in High and Ultra) are not active in the downloads. They need masks made from game textures, which are not included. Foliage shadows work, without the speed-up.
+- On RTX 20, 30 and 40 cards Play can be refused ("... is unavailable on this GPU"). Click your preset once, then press Play. The next version fixes this.
 - Tested only on an RTX 5090 with driver 621.01.
 - Everything else as in 0.9.6-beta (see its changelog).
 

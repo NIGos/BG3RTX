@@ -1,4 +1,4 @@
-# Session handoff - 2026-12-23 (hunt round 3 merged, game updated, 0.9.7-beta to rebuild)
+# Session handoff - 2026-12-23 (hunt round 3 merged, game updated, 0.9.7-beta published, 0.9.8-beta in preparation)
 
 Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: round 3 and the decisions in force).
 Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PRIMARY](RTX_HAIR_PRIMARY.md) 6g-6k,
@@ -10,11 +10,10 @@ Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PR
 - **0.9.7-beta** is built from 3dc3ed67 (2026-11-24): level recognised from the game's lights (`assetdb_level_vote`,
   Medium, High, Ultra), Play on a fresh install saves the preset, two restart notices, tracker and level fixes.
   verify_rc 11 PASS, Setup SKIPPED (another install present). Hashes: RC_CHECK "Candidate". Upload set (Nexus only, no
-  GitHub release): `.scratch/release/v0.9.7-beta/` with `PUBLISH.md`. **Publication by the user is not confirmed: ask.**
-- **Player texts corrected on main:** cutout masks and with them opacity micromaps never work in a download
-  (the masks derive from game textures and are not shipped). The built 0.9.7 archives and the `nexus/` folder of the upload
-  set still carry the old README.md, USER_SETTINGS.md, changelog and sticky post: repackage before publishing, or, if it
-  is already published, correct the Nexus texts and let the next version carry the files.
+  GitHub release): `.scratch/release/v0.9.7-beta/` with `PUBLISH.md`. **Published on Nexus (user, 2026-12-23).**
+- **0.9.8-beta** carries the round 3 fixes (claude/release-0.9.8; candidate hashes in RC_CHECK). Do not publish before the live
+  batch below. The published 0.9.7 texts promise cutout masks and lack the Play workaround for RTX 20/30/40: corrected
+  texts for the user to paste are in `.scratch/release/v0.9.7-beta/nexus-corrected/`.
 - **Game update 2026-12-10 (Hotfix 11):** shaders unchanged, the executable changed. **No live run since.** The next live
   is first a check that hooks, level vote and Frame Generation still work on the new executable.
 - **Hunt round 3 (whole-code review) is merged** (0c2198b2, merge-green full: 252 of 252 tests, 0 skipped). Reports:
@@ -81,7 +80,7 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 1. Ask the user for one live batch on Hotfix 11: `package_smoke` on a repackaged candidate, the two `release_final` jobs and
    `gi_mv`. Read also: `light-list readback: ... (cached)` in the vote log, `[omm content] rt_omm_dyn=1`, no `compose refused`,
    GPU cost not higher. By hand: launcher and Setup windows, a start from a folder with accents, hotkeys with and without focus.
-2. Ask whether 0.9.7-beta was published, then repackage or correct the texts as above.
+2. After the live batch: the user publishes 0.9.8-beta; update the tested game version in README.md (Hotfix 11).
 3. `rt_mesh_pool_trim_move` (READY_FOR_LIVE, hx1 hair job with the key on).
 4. The known items above, cheapest first.
 5. RTX Hair: unconverted styles, head slot-key churn on appearance, then the preset decision.
@@ -116,7 +115,7 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Open for the user
 
-1. Was 0.9.7-beta uploaded to Nexus? If not, it needs the corrected texts first.
+1. The go for the live batch that qualifies 0.9.8-beta.
 2. Cutout masks for players: build the preparation step (3-4 days, Ultra gains about 1 ms at the camp; P4_OMM.md 11.2j), or
    drop the OMM keys from High in the release profile.
 3. Does RTX Hair go On in a preset? Unconverted styles: convert them or accept cards.
