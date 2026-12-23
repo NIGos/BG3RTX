@@ -85,6 +85,9 @@ inline bool decode_v3_lod(const uint8_t* bytes, uint64_t size, uint32_t index, V
   if (codec != kV3CodecLzms || bits < 8 || bits > kV3MaxBits || nstreams != kV3Streams || !strands || strands > P ||
       t.segments[0] != P - strands)
     return false;
+  // Every stream's size follows from the header (the escapes at most 2 bytes a strand): checked before allocating it.
+  const uint32_t width = bits <= 16 ? 2 : 4;
+  const uint64_t want[kV3Streams] = {strands, uint64_t(strands) * 2, P * 4, P * width, P * width, P * 2, P};
   std::vector<uint8_t> s[kV3Streams];
   for (uint32_t k = 0; k < kV3Streams; ++k) {
     uint64_t raw, stored;
@@ -92,15 +95,12 @@ inline bool decode_v3_lod(const uint8_t* bytes, uint64_t size, uint32_t index, V
     std::memcpy(&raw, bytes + at, 8);
     std::memcpy(&stored, bytes + at + 8, 8);
     at += 16;
-    if (stored > size - at || raw > (uint64_t(1) << 31)) return false;
+    if (stored > size - at || raw > (uint64_t(1) << 31) || (k == 1 ? raw > want[k] || raw % 2 : raw != want[k])) return false;
     s[k].resize(size_t(raw));
     if (raw && !inflate(bytes + at, size_t(stored), s[k].data(), size_t(raw))) return false;
     at += stored;
   }
-  const uint32_t width = bits <= 16 ? 2 : 4;
-  if (at != size || s[0].size() != strands || s[1].size() % 2 || s[2].size() != P * 4 || s[3].size() != P * width ||
-      s[4].size() != P * width || s[5].size() != P * 2 || s[6].size() != P)
-    return false;
+  if (at != size) return false;
   // Strand lengths (255 = the next u16 escape).
   std::vector<uint32_t> len(strands);
   uint64_t esc = 0, total = 0;
