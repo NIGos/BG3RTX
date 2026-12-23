@@ -353,6 +353,7 @@ static void test_dependencies_and_caps() {
 
   CHECK(key_change_needs_restart("fg", "0", "2"));
   CHECK(!key_change_needs_restart("fg", "2", "4"));
+  CHECK(key_change_needs_restart("reflex_without_fg", "0", "1"));
   CHECK(key_change_needs_restart("rt_alpha", "0", "1"));
   CHECK(!key_change_needs_restart("rf_max_rough", "0.6", "0.8"));
   CHECK(key_change_needs_restart("sharc_device", "1", "0"));   // device features at creation

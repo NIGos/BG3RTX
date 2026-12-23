@@ -1692,6 +1692,9 @@ static NVSDK_NGX_Result Detour_Eval(VkCommandBuffer cmd, const NVSDK_NGX_Handle*
       g_mv_scale[1] = sy;
     }
   }
+  int game_reset = 0;
+  if (get_i(p, NVSDK_NGX_Parameter_Reset, game_reset) && game_reset)
+    if (CmdState* cs = cmd_state(cmd)) cs->sl_game_reset = true;   // fg_game_reset
   if (!g_logged_eval_contract) {
     g_logged_eval_contract = true;
     log_eval(*f, p);

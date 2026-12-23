@@ -13,6 +13,12 @@ int main() {
   if (!check(!fg_copy_pair_for_present(4809, 4808, 4809, 4810))) return 1;
   if (!check(!fg_copy_pair_for_present(4809, 4809, 4810, 4810))) return 1;
   if (!check(!fg_copy_pair_for_present(4808, 4808, 4808, 4810))) return 1;
+  // A game Reset reaches exactly the present of its own submit, and only with the key on.
+  if (!check(fg_reset_for_present(true, 4809, 4810))) return 1;
+  if (!check(!fg_reset_for_present(false, 4809, 4810))) return 1;
+  if (!check(!fg_reset_for_present(true, 4809, 4811))) return 1;
+  if (!check(!fg_reset_for_present(true, 4810, 4810))) return 1;
+  if (!check(!fg_reset_for_present(true, UINT64_MAX, 1))) return 1;
   if (!check(!fg_copy_pair_for_present(UINT64_MAX, UINT64_MAX, UINT64_MAX, 0))) return 1;
   // Switching the key off between recording and present leaves a copy
   // untagged. The following present's fence still covers its earlier write.

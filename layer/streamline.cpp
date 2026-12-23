@@ -112,6 +112,8 @@ Proxies g_px;
 HMODULE g_interposer = nullptr;
 HMODULE g_vulkan1 = nullptr;
 bool g_sl_init = false;          // slInit succeeded
+bool g_reflex_only = false;      // loaded without DLSS-G (reflex_without_fg=1, fg=0): NGX is not involved
+bool g_dlssg = false;            // DLSS-G works on the device: its inputs are tagged
 bool g_in_sl_init = false;       // slInit is creating its own probe instance through us
 VkInstance g_sl_instance = VK_NULL_HANDLE;
 DeviceData* g_dd = nullptr;      // the device Streamline runs on
@@ -634,14 +636,54 @@ std::atomic<uint32_t> g_gpa_redirects{0};
 //   2  shared (default): Streamline initialises NGX first; the game's Init*
 //      returns success without re-initialising and its Shutdown* is a no-op,
 //      so its DLSS SR features are created on Streamline's NGX instance.
-int game_ngx_mode() { return g_sl_init ? cfg_int("fg_game_ngx", 2) : 0; }
+//      Where DLSS-G is not supported Streamline never initialises NGX: the
+//      game's own Init* and Shutdown* then run (common/sl_init_trigger.h).
+int game_ngx_mode() { return g_sl_init && !g_reflex_only ? cfg_int("fg_game_ngx", 2) : 0; }
+std::atomic<sl_init::NgxOwner> g_ngx_owner{sl_init::NgxOwner::Undecided};   // decided in finish_device
+std::atomic<bool> g_game_ngx_ran{false};   // the game's own Init was forwarded: so is its Shutdown
 int64_t ngx_unsupported() { return int64_t(int32_t(0xBAD00001)); }   // NVSDK_NGX_Result_FAIL_FeatureNotSupported
 int64_t ngx_success() { return 1; }                                  // NVSDK_NGX_Result_Success
 // The game's NGX Init while shared: with sl_init_after_create=1 Streamline's
 // NGX is created here (common/sl_init_trigger.h), then success as above.
-int64_t ngx_init_shared() {
-  sl_game_ngx_init();
-  return ngx_success();
+// The exports take 5 to 11 integer or pointer arguments; twelve 64-bit slots
+// forward any of them unchanged under the x64 calling convention.
+using NgxFn = int64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t);
+struct NgxExport { std::string name; FARPROC real = nullptr; };
+constexpr size_t kNgxExports = 8;       // Init, Init_Ext, Init_Ext2, Init_ProjectID, Shutdown, Shutdown1...
+NgxExport g_ngx_exports[kNgxExports];   // an entry is written once, before its stub is handed out
+
+template <size_t I, bool Init>
+int64_t ngx_stub(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h,
+                 uint64_t i, uint64_t j, uint64_t k, uint64_t l) {
+  if (Init) sl_game_ngx_init();
+  const bool forward = Init ? sl_init::forward_game_init(g_ngx_owner.load(), g_dd != nullptr) : g_game_ngx_ran.load();
+  if (!forward) return ngx_success();
+  const NgxExport& x = g_ngx_exports[I];
+  if (!x.real) return ngx_unsupported();
+  if (Init) g_game_ngx_ran = true;
+  const int64_t r = reinterpret_cast<NgxFn>(x.real)(a, b, c, d, e, f, g, h, i, j, k, l);
+  log("[sl] %s forwarded to the game's NGX (Streamline has none on this device): 0x%08x", x.name.c_str(), unsigned(r));
+  return r;
+}
+
+template <bool Init, size_t... I>
+FARPROC ngx_stub_at(size_t n, std::index_sequence<I...>) {
+  static const NgxFn stubs[] = {&ngx_stub<I, Init>...};
+  return reinterpret_cast<FARPROC>(stubs[n]);
+}
+
+FARPROC ngx_shared_stub(HMODULE mod, const char* name, bool init) {
+  static std::mutex mu;
+  std::lock_guard<std::mutex> lock(mu);
+  for (size_t n = 0; n < kNgxExports; ++n) {
+    NgxExport& x = g_ngx_exports[n];
+    if (x.name.empty()) x = {name, GetProcAddress(mod, name)};
+    if (x.name != name) continue;
+    const auto all = std::make_index_sequence<kNgxExports>{};
+    return init ? ngx_stub_at<true>(n, all) : ngx_stub_at<false>(n, all);
+  }
+  return nullptr;   // more names than the SDK has: the caller passes them through
 }
 
 FARPROC WINAPI hk_GetProcAddress_game(HMODULE mod, LPCSTR name) {
@@ -651,8 +693,7 @@ FARPROC WINAPI hk_GetProcAddress_game(HMODULE mod, LPCSTR name) {
     bool shutdown = !strncmp(name, "NVSDK_NGX_VULKAN_Shutdown", 25);
     FARPROC repl = nullptr;
     if (mode == 1 && init) repl = reinterpret_cast<FARPROC>(&ngx_unsupported);
-    if (mode == 2 && shutdown) repl = reinterpret_cast<FARPROC>(&ngx_success);
-    if (mode == 2 && init) repl = reinterpret_cast<FARPROC>(&ngx_init_shared);
+    if (mode == 2 && (init || shutdown)) repl = ngx_shared_stub(mod, name, init);
     static std::mutex mu;
     static std::set<std::string> seen;
     {
@@ -966,6 +1007,7 @@ struct CamRaw {
 CamRaw g_cam{};
 bool g_cam_valid = false;
 uint64_t g_cam_frame = 0;
+uint64_t g_reset_submit = UINT64_MAX;   // frame_index of the last submitted evaluate with the game's Reset=1
 uint32_t g_cam_log = 0;
 std::string g_cam_err;
 
@@ -1399,7 +1441,9 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   install_exception_diagnostics();
   if (!g_sl_init) {
   int fg = cfg_int("fg", 2);
-  if (fg < 2 && !cfg_int("sl", 0)) {
+  const auto load = sl_init::load_plan(fg, cfg_int("sl", 0) != 0, cfg_int("reflex_without_fg", 0) != 0,
+                                       cfg_int("reflex", 1));
+  if (load == sl_init::Load::None) {
     log("[sl] fg=%d: Streamline not loaded", fg);
     return;
   }
@@ -1436,7 +1480,11 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   static std::wstring s_logs = widen(root_dir() + "\\sl_logs");
   make_dirs(root_dir() + "\\sl_logs");
   static const wchar_t* paths[] = {s_dir.c_str()};
-  static const sl::Feature features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
+  static const sl::Feature all_features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
+  g_reflex_only = load == sl_init::Load::ReflexOnly;
+  if (g_reflex_only) log("[sl] fg=%d, reflex_without_fg=1: Reflex only, no DLSS-G", fg);
+  const sl::Feature* features = all_features + (g_reflex_only ? 1 : 0);
+  const uint32_t feature_count = g_reflex_only ? 2 : 3;
   sl::Preferences pref{};
   pref.showConsole = false;
   pref.logLevel = cfg_int("sl_verbose", 0) ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
@@ -1447,7 +1495,7 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseManualHooking |
                sl::PreferenceFlags::eDisableDebugText | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
   pref.featuresToLoad = features;
-  pref.numFeaturesToLoad = 3;
+  pref.numFeaturesToLoad = feature_count;
   pref.applicationId = uint32_t(cfg_int("sl_app_id", 0));
   pref.engine = sl::EngineType::eCustom;
   pref.engineVersion = "4.0";
@@ -1461,7 +1509,8 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   g_sl_init = true;
   patch_modules();
 
-  for (sl::Feature f : features) {
+  for (uint32_t fi = 0; fi < feature_count; ++fi) {
+    const sl::Feature f = features[fi];
     bool loaded = false;
     if (g_sl.IsFeatureLoaded) g_sl.IsFeatureLoaded(f, loaded);
     sl::FeatureRequirements q{};
@@ -1700,7 +1749,7 @@ SlDeviceScratch* sl_device_pre(InstanceData* id, VkPhysicalDevice phys, const Vk
   VkPhysicalDeviceFeatures2 sup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &sup_s2};
   if (id->GetPhysicalDeviceFeatures2) id->GetPhysicalDeviceFeatures2(phys, &sup);
   bool native_of = sup_of.opticalFlow && sup_s2.synchronization2 && s->of_family != UINT32_MAX &&
-                   cfg_int("fg_native_of", 1);
+                   !g_reflex_only && cfg_int("fg_native_of", 1);
 
   // extensions
   uint32_t ne = 0;
@@ -1949,14 +1998,30 @@ static void finish_device(SlDeviceScratch* s, DeviceData* dd) {
   sl::Result sr = g_sl.SetVulkanInfo(vi);
   log("[sl] slSetVulkanInfo: %s (interposer Vulkan lookups redirected below us: %u)", res_str(sr),
       g_gpa_redirects.load());
-  if (sr != sl::Result::eOk) return;
+  if (sr != sl::Result::eOk) {
+    g_ngx_owner = sl_init::NgxOwner::Game;
+    return;
+  }
   patch_modules();
 
+  if (!g_reflex_only) {
   sl::AdapterInfo ai{};
   ai.vkPhysicalDevice = dd->physical;
   sl::Result sup = g_sl.IsFeatureSupported(sl::kFeatureDLSS_G, ai);
   log("[sl] DLSS-G supported on this adapter: %s", res_str(sup));
-  if (sup != sl::Result::eOk) return;
+  bool dlssg_loaded = false;
+  if (!g_sl.IsFeatureLoaded || g_sl.IsFeatureLoaded(sl::kFeatureDLSS_G, dlssg_loaded) != sl::Result::eOk)
+    dlssg_loaded = false;
+  g_ngx_owner = sl_init::ngx_owner(true, sup == sl::Result::eOk ? sl_init::DlssgSupport::Ok
+                                   : sup == sl::Result::eErrorOSDisabledHWS ? sl_init::DlssgSupport::HwsDisabled
+                                                                            : sl_init::DlssgSupport::No, dlssg_loaded);
+  if (sup != sl::Result::eOk) {
+    log("[sl] Frame Generation is off on this system; NGX is initialised by %s",
+        g_ngx_owner == sl_init::NgxOwner::Streamline ? "Streamline" : "the game");
+    if (!cfg_int("reflex_without_fg", 0)) return;
+  }
+  g_dlssg = sup == sl::Result::eOk;
+  }  // !g_reflex_only
 
   auto ff = [](sl::Feature f, const char* n) {
     void* p = nullptr;
@@ -1964,8 +2029,10 @@ static void finish_device(SlDeviceScratch* s, DeviceData* dd) {
     if (!p) log("[sl] missing feature function %s", n);
     return p;
   };
-  g_sl.DLSSGSetOptions = reinterpret_cast<PFun_slDLSSGSetOptions*>(ff(sl::kFeatureDLSS_G, "slDLSSGSetOptions"));
-  g_sl.DLSSGGetState = reinterpret_cast<PFun_slDLSSGGetState*>(ff(sl::kFeatureDLSS_G, "slDLSSGGetState"));
+  if (g_dlssg) {
+    g_sl.DLSSGSetOptions = reinterpret_cast<PFun_slDLSSGSetOptions*>(ff(sl::kFeatureDLSS_G, "slDLSSGSetOptions"));
+    g_sl.DLSSGGetState = reinterpret_cast<PFun_slDLSSGGetState*>(ff(sl::kFeatureDLSS_G, "slDLSSGGetState"));
+  }
   g_sl.ReflexSetOptions = reinterpret_cast<PFun_slReflexSetOptions*>(ff(sl::kFeatureReflex, "slReflexSetOptions"));
   g_sl.ReflexSleep = reinterpret_cast<PFun_slReflexSleep*>(ff(sl::kFeatureReflex, "slReflexSleep"));
   g_sl.PCLSetMarker = reinterpret_cast<PFun_slPCLSetMarker*>(ff(sl::kFeaturePCL, "slPCLSetMarker"));
@@ -2039,6 +2106,8 @@ void sl_device_destroy(DeviceData* dd) {
   // A replacement device must not use the cleared SDK table. A fresh instance
   // may initialize Streamline again and gather a fresh set of requirements.
   g_sl_init = false;
+  g_ngx_owner = sl_init::NgxOwner::Undecided;
+  g_reflex_only = g_dlssg = false;
   g_sl_instance = VK_NULL_HANDLE;
   g_req = {};
   g_have_of_queue = false;
@@ -2298,7 +2367,7 @@ bool uipq_record(VkCommandBuffer cmd, const UiPqPending& p, VkImageLayout final_
 
 void sl_note_draw(VkCommandBuffer cmd, CmdState* s) {
   (void)cmd;
-  if (!g_active) return;
+  if (!g_active || !g_dlssg) return;
   const Bg3PassInfo& p = s->pass;
   if (p.first_fs_hash == kVelocityFs && p.color_count >= 1 && p.depth_image) {
     std::string e1, e2;
@@ -2409,7 +2478,7 @@ void sl_note_draw(VkCommandBuffer cmd, CmdState* s) {
 
 void sl_note_pass_end(VkCommandBuffer cmd, CmdState* s) {
   (void)cmd;
-  if (!g_active) return;
+  if (!g_active || !g_dlssg) return;
   const Bg3PassInfo& p = s->pass;
   {
     UiPqPending pend{};
@@ -2504,7 +2573,7 @@ void sl_note_submit(const std::vector<VkCommandBuffer>& cmds) {
     for (auto cmd : cmds) for (auto& slot : g_mv_copies)
       if (slot.recording_cmd == cmd && slot.submitted == UINT64_MAX) slot.submitted = frame_index();
   }
-  if (!g_active) return;
+  if (!g_active || !g_dlssg) return;
   std::lock_guard<std::mutex> lock(g_mu);
   for (VkCommandBuffer c : cmds) {
     CmdState* s = cmd_state(c);
@@ -2525,6 +2594,13 @@ void sl_note_submit(const std::vector<VkCommandBuffer>& cmds) {
       if (cfg_int("fg_input_copy", 0)) g_preserved_depth = {d.image, d.view, d.format, d.width, d.height,
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                           frame_index()};
+    }
+    if (s->sl_game_reset) {
+      g_reset_submit = frame_index();
+      static uint32_t resets = 0;   // g_mu
+      if (++resets <= 16 || resets % 64 == 0)
+        log("[sl] game camera reset #%u at frame %llu (fg_game_reset=%d)", resets,
+            (unsigned long long)g_reset_submit, cfg_int("fg_game_reset", 0));
     }
     if (s->sl_cam_valid) {
       memcpy(g_cam.cam, s->sl_cam[0], sizeof g_cam.cam);
@@ -2742,7 +2818,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
     clamped_request=fg; clamped_maximum=g_max_generated;
   } else clamped_request=0;
 
-  bool ready = false;
+  bool ready = false, game_reset = false;
   Img input_snapshot[4]{};
   CamRaw camera_snapshot{};
   bool camera_snapshot_valid = false, use_camera_snapshot = false;
@@ -2780,8 +2856,9 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
       if (use_camera_snapshot) { camera_snapshot = g_cam; camera_snapshot_valid = g_cam_valid; }
       input_snapshot[2]=g_hudless; input_snapshot[3]=g_ui;
       destroy_snapshot=g_last_destroy_event;
+      game_reset=fg_reset_for_present(cfg_int("fg_game_reset",0)!=0,g_reset_submit,frame);
       // everything identified within the last couple of frames (menus have no velocity pass)
-      ready = g_depth.image && g_mvec.image && g_hudless.image && g_ui.image && frame <= g_mvec.seen + 3 &&
+      ready = g_dlssg && g_depth.image && g_mvec.image && g_hudless.image && g_ui.image && frame <= g_mvec.seen + 3 &&
               frame <= g_ui.seen + 3;      if (ready) {
         if (!copied) ensure_depth_view();
         d = g_depth, m = g_mvec, h = g_hudless, u = g_ui;
@@ -2852,6 +2929,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
       sl::Result tr = g_sl.SetTagForFrame(*g_token, 0, tags.data(), uint32_t(tags.size()), nullptr);
       sl::Constants c{};
       fill_constants(c, g_mvec.w, g_mvec.h, use_camera_snapshot ? &camera_snapshot : nullptr, camera_snapshot_valid);
+      if (game_reset) c.reset = sl::Boolean::eTrue;
       sl::Result cr = g_sl.SetConstants(c, *g_token, 0);
       tag_result=tr; constants_result=cr; tagged=true;
       static uint32_t logged = 0;

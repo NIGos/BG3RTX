@@ -117,18 +117,20 @@ int main() {
     def test_streamline_teardown_clears_deferred_init(self):
         compiler = shutil.which('cl.exe')
         self.assertIsNotNone(compiler, 'run through scripts/build.ps1 -Test (MSVC environment)')
-        source = SL_TEARDOWN_FIXTURE + '\n' + function('layer/streamline.cpp', 'void sl_device_destroy(') + r'''
+        source = SL_TEARDOWN_FIXTURE.replace('@TRIGGER@', (ROOT / 'common/sl_init_trigger.h').as_posix()) + '\n' + function('layer/streamline.cpp', 'void sl_device_destroy(') + r'''
 int main() {
   DeviceData owner, other;
   g_dd = &owner; g_pending = std::make_unique<int>(7);
   g_sl_init = true; g_sl_instance = 42; g_have_of_queue = true;
   g_req.queues = 3; g_active = true;
+  g_ngx_owner = sl_init::NgxOwner::Streamline; g_reflex_only = g_dlssg = true;
   sl_device_destroy(&other);
   if (!g_pending || !g_sl_init || !g_active) return 1;
   sl_device_destroy(&owner);
   // A replacement device must not enter sl_device_pre with a cleared SDK table.
   if (g_sl_init || g_dd || g_pending || g_active || g_sl_instance ||
-      g_req.queues || g_have_of_queue) return 2;
+      g_req.queues || g_have_of_queue || g_reflex_only || g_dlssg ||
+      g_ngx_owner != sl_init::NgxOwner::Undecided) return 2;
   if (shutdowns != 1) return 3;
   sl_device_destroy(&owner);
   return shutdowns == 1 ? 0 : 4;
@@ -223,6 +225,8 @@ void* proc(const char* name) {
 '''
 
 SL_TEARDOWN_FIXTURE = r'''
+#include "@TRIGGER@"
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -230,6 +234,9 @@ SL_TEARDOWN_FIXTURE = r'''
 #include <vector>
 #define VK_NULL_HANDLE 0
 namespace sl { enum class Result { eOk }; }
+namespace sl_init = bg3::sl_init;
+std::atomic<sl_init::NgxOwner> g_ngx_owner{sl_init::NgxOwner::Undecided};
+bool g_reflex_only, g_dlssg;
 int shutdowns;
 sl::Result shutdown() { ++shutdowns; return sl::Result::eOk; }
 struct { sl::Result (*Shutdown)() = shutdown; } g_sl;
