@@ -1449,13 +1449,13 @@ void rrpost_forget_image(VkImage image) {
 
 // Runs after bloom and NGX, while the exact RR depth/MV views are still live.
 // History is never redeclared UNDEFINED when read. Only the next ping-pong output is discarded.
-static void temporal_refused(const char* why) {   // the caller holds g_mu
-  static uint64_t refused = 0;
-  if (++refused <= 4 || refused % 300 == 0) log("[rrpost] temporal REFUSED: %s (%llu so far)", why, (unsigned long long)refused);
-}
 void rrpost_temporal(VkCommandBuffer cmd, const Bg3Binding& depth, const Bg3Binding& mv,
                      const float jitter[2], const float scale[2], bool reset, uint32_t ow, uint32_t oh) {
   std::lock_guard<std::mutex> lock(g_mu);
+  static uint64_t refused = 0;
+  const auto temporal_refused = [&](const char* why) {
+    if (++refused <= 4 || refused % 300 == 0) log("[rrpost] temporal REFUSED: %s (%llu so far)", why, (unsigned long long)refused);
+  };
   g_temporal_active = false;
   // ngx.cpp clears the MV input when any of the jitter / MV-scale parameters is missing.
   g_align_ok = mv.view && std::isfinite(jitter[0]) && std::isfinite(jitter[1]);
