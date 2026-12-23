@@ -60,6 +60,14 @@ static int rules(const fs::path& source) {
   CHECK(l.lossless && !l.error.empty() && l.path.size() == longer.size());
   SetEnvironmentVariableW(L"BG3RTX_PATH_TEST", longer.c_str());
   CHECK(paths::env("BG3RTX_PATH_TEST", 1).path.size() == longer.size());
+  // The 8.3 name, also below a folder that does not exist yet ("Program Files" has one even where new folders get none).
+  wchar_t shorter[MAX_PATH];
+  const DWORD n = GetShortPathNameW(L"C:\\Program Files", shorter, MAX_PATH);
+  if (n && n < MAX_PATH && _wcsicmp(shorter, L"C:\\Program Files") != 0) {
+    const std::string want = paths::encode(shorter, CP_ACP) + "\\bg3rtx-none";
+    const paths::Path s = paths::usable(L"C:\\Program Files\\bg3rtx-none", MAX_PATH - 1 - want.size());
+    CHECK(s.error.empty() && s.path == want);
+  } else std::puts("path encoding: no 8.3 names here, the short form is not checked");
   // One rule: no other file of the layer decodes UTF-8 (savefilter.cpp writes a save name, not a path).
   for (const auto& e : fs::directory_iterator(source / "layer")) {
     if (!e.is_regular_file() || e.path().filename() == "savefilter.cpp") continue;
