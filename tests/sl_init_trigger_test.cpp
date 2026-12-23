@@ -33,6 +33,16 @@ int main(){
  CHECK(forward_game_init(NgxOwner::Game,true));
  CHECK(!forward_game_init(NgxOwner::Undecided,true));    // sl_init_at=1: Streamline follows at the swapchain
  CHECK(forward_game_init(NgxOwner::Undecided,false));    // a device Streamline never took
+ // Loading: with reflex_without_fg=0 only FG (or the dev key sl) loads Streamline, as before.
+ for(int reflex=0;reflex<3;++reflex){
+  CHECK(load_plan(0,false,false,reflex)==Load::None);
+  CHECK(load_plan(2,false,false,reflex)==Load::Full);
+  CHECK(load_plan(4,false,true,reflex)==Load::Full);
+  CHECK(load_plan(0,true,false,reflex)==Load::Full);
+ }
+ CHECK(load_plan(0,false,true,0)==Load::None);
+ CHECK(load_plan(0,false,true,1)==Load::ReflexOnly);
+ CHECK(load_plan(0,false,true,2)==Load::ReflexOnly);
  std::printf("sl_init_trigger_test: %u checks passed\n",checks);
  return 0;
 }

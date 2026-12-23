@@ -50,4 +50,13 @@ inline bool forward_game_init(NgxOwner owner, bool streamline_device) {
   return owner == NgxOwner::Game || (owner == NgxOwner::Undecided && !streamline_device);
 }
 
+// What to load at instance creation. ReflexOnly (reflex_without_fg=1) loads the
+// Reflex and PCL plugins without DLSS-G: neither needs NGX, so the game's NGX is
+// not touched at all.
+enum class Load { None, Full, ReflexOnly };
+inline Load load_plan(int fg, bool force, bool reflex_without_fg, int reflex) {
+  if (fg >= 2 || force) return Load::Full;
+  return reflex_without_fg && reflex > 0 ? Load::ReflexOnly : Load::None;
+}
+
 }  // namespace bg3::sl_init

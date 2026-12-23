@@ -1132,6 +1132,7 @@ inline constexpr KV kDefaults[] = {
     {"rr_spec_hit_distance", "1"},
     {"fg", "2"},
     {"reflex", "1"},
+    {"reflex_without_fg", "0"},
     {"fps_cap", "0"},
     {"se_unhook", "1"},
     {"rt_order_trace", "0"},
@@ -1255,7 +1256,7 @@ inline bool key_change_needs_restart(const std::string& key, const std::string& 
   if (from == to) return false;
   if (key == "dlss5_nr" || key == "dlss5_nr_runtime") return true;
   // Vulkan extension/feature enablement is immutable for the device lifetime.
-  if (key == "fg_present_metering") return true;
+  if (key == "fg_present_metering" || key == "reflex_without_fg") return true;
   // core/gi.cpp initialize_hair_origin persists the startup reservation across core reloads.
   if (key == "rt_hair_physical_origin") return std::atoi(from.c_str()) == 0 && std::atoi(to.c_str()) != 0;
   // Scene handout: the update-after-bind set 1 layout and its device features exist only when the key is on at device

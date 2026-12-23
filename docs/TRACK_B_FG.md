@@ -349,8 +349,9 @@ minutes, with more than 7 minutes of frame generation in the last one.
 | `fg` | 0 | 0 = off (Streamline is not loaded at all), 2 / 3 / 4 = 2x / 3x / 4x. 0 to 2+ needs a restart; 2, 3, 4 and 0 switch live once Streamline is loaded |
 | `sl_dev` | 0 | 1 loads the development DLLs from `bin\sl_dev` |
 | `sl_verbose` | 0 | Streamline verbose logging, into `bg3rtx.log` and `sl_logs\sl.log` |
-| `fg_game_ngx` | 2 | what the game's own NGX init does. 2 = it shares Streamline's NGX instance, 1 = blocked (the game falls back to TAA), 0 = untouched (broken, see below) |
-| `reflex` | 1 | 0 = off, 1 = low latency, 2 = low latency + boost. Reflex/PCL markers are always sent, because DLSS-G needs them |
+| `fg_game_ngx` | 2 | what the game's own NGX init does. 2 = it shares Streamline's NGX instance, 1 = blocked (the game falls back to TAA), 0 = untouched (broken, see below). Where DLSS-G is not supported (GPU, driver, OS) Streamline never initialises NGX, so with 2 the game's own Init and Shutdown run there (`common/sl_init_trigger.h` `ngx_owner`) |
+| `reflex` | 1 | 0 = off, 1 = low latency, 2 = low latency + boost. Reflex/PCL markers are always sent, because DLSS-G needs them. With `fg=0`, or where DLSS-G is not supported, Reflex does nothing unless `reflex_without_fg=1` |
+| `reflex_without_fg` | 0 | experimental, restart: 1 loads Reflex and PCL without DLSS-G when `fg=0` (NGX untouched), and keeps Reflex where DLSS-G is not supported. The swapchain then goes through Streamline's proxies. Not qualified live |
 | `fg_stable_frames` | 30 | frames with valid inputs, and no tagged image destroyed, before DLSS-G switches on |
 | `fg_native_of` | 1 | 1 = native optical-flow queue, 0 = interop mode |
 | `fg_only_interpolated` | 0 | present only generated frames (`eShowOnlyInterpolatedFrame`) |
