@@ -61,6 +61,7 @@ class Bridge {
   Undo undo_;
   Pending retry_;
   bool can_undo_ = false, has_retry_ = false;
+  GpuLowering lowered_;             // what this GPU cannot run, not written yet
   std::map<int, int> remembered_;   // dependents lowered with their prerequisite: knob index -> the choice to restore
   std::string notice_, notice_anchor_, write_error_;
   std::vector<std::string> notice_also_, restart_names_;

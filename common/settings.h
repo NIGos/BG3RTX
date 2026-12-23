@@ -483,7 +483,9 @@ inline constexpr Knob kKnobs[] = {
    "Less smearing and fewer trails behind moving RTX Hair.",
    Kind::Choice, Apply::Restart, "Restart the game to turn on; turns off while playing", false,
    {{"off", "Off", 0, {{"rt_hair_mv_card", "0"}}, {}, {}, false, false, false, Apply::Live},
-    {"on", "On", kCapRayQuery | kCapLinearSweptSpheres, {{"rt_hair_mv_card", "2"}}, {}, {}, false, false, false, Apply::Restart}},
+    // No linear swept spheres here: RTX Hair itself needs them, and without RTX Hair this key does nothing. Asking for
+    // them made High and Ultra unplayable from the launcher on every GPU before RTX 50 (hunt3 P1).
+    {"on", "On", kCapRayQuery, {{"rt_hair_mv_card", "2"}}, {}, {}, false, false, false, Apply::Restart}},
    {}, {0, 0, 1, 1}, false, {}, false, "Lighting", {},
    "Only changes RTX Hair. Each strand follows the motion of the hair it belongs to, so old hair is no longer dragged behind moving heads. On in High and Ultra. Turning it on needs a game restart; turning it off applies while you play. To see it, watch a character walk or turn the camera."},
 
@@ -1859,6 +1861,38 @@ inline std::vector<int> lower_dependents(std::vector<int>& values, std::vector<i
   return changed;
 }
 
+// Values from a file that this GPU cannot run (a fresh package, a preset that gained a setting, a file from another
+// PC) go down to the highest choice it can, and what needs them goes down with them. Unmet needs of supported values
+// and hand-edited (-1) values are left alone. Returns the knobs it changed.
+inline std::vector<int> lower_unsupported(std::vector<int>& values, unsigned caps) {
+  std::vector<int> changed;
+  for (int i = 0; i < kKnobCount; ++i) {
+    const int c = values[i] > 0 ? clamp_choice(kKnobs[i], values[i], caps) : values[i];
+    if (c == values[i]) continue;
+    values[i] = c;
+    changed.push_back(i);
+  }
+  for (int i : lower_dependents(values, changed))
+    if (std::find(changed.begin(), changed.end(), i) == changed.end()) changed.push_back(i);
+  return changed;
+}
+
+// What refuses a change: only a choice the player turned up (`edited` above `before`) that the GPU cannot run or whose
+// need the resolved values `final` do not meet. A problem that was already in the file never blocks another change,
+// turning something Off, or Play.
+inline std::vector<std::string> refused_choices(const std::vector<int>& edited, const std::vector<int>& before,
+                                                const std::vector<int>& final, unsigned caps) {
+  std::vector<std::string> out;
+  for (int i = 0; i < kKnobCount; ++i) {
+    const Knob& k = kKnobs[i];
+    if (k.kind != Kind::Choice || edited[i] <= 0 || edited[i] <= before[i] || final[i] <= 0) continue;
+    std::string why = !choice_supported(k, final[i], caps) ? std::string(k.label) + " is unavailable on this GPU"
+                                                          : unmet_need(k, final[i], final);
+    if (!why.empty() && std::find(out.begin(), out.end(), why) == out.end()) out.push_back(why);
+  }
+  return out;
+}
+
 struct DependencyPreview {
   std::vector<int> values;
   std::vector<int> changed; // Every adjusted card, including transitive dependencies.
@@ -1953,18 +1987,20 @@ struct Gpu {
 // NVIDIA RTX generation as the marketing series: 20, 30, 40, 50 (0 unknown / not RTX).
 inline int nv_series(const Gpu& g) {
   if (g.vendor != 0x10DE || !g.ray_query) return 0;
-  // "GeForce RTX 4070 Ti", "RTX 5090 Laptop GPU": the first two digits.
+  // The PCI device id first: workstation names count differently ("Quadro RTX 5000" is Turing, "RTX 5000 Ada" is Ada).
+  if (g.device >= 0x2900) return 50;   // Blackwell and later
+  if (g.device >= 0x2600) return 40;   // Ada
+  if (g.device >= 0x2200) return 30;   // Ampere
+  if (g.device >= 0x2180 || (g.device >= 0x1F80 && g.device < 0x2000)) return 0;   // TU116, TU117: GTX 16, no RT cores
+  if (g.device >= 0x1E00) return 20;   // Turing
+  if (g.name.find("Quadro") != std::string::npos) return 20;   // no id: every Quadro RTX is Turing
+  // No known id: "GeForce RTX 4070 Ti", "RTX 5090 Laptop GPU": the first two digits.
   size_t at = g.name.find("RTX ");
   auto digit = [&](size_t i) { return i < g.name.size() && std::isdigit(static_cast<unsigned char>(g.name[i])); };
   if (at != std::string::npos && digit(at + 4) && digit(at + 5) && digit(at + 6) && digit(at + 7)) {
     int s = (g.name[at + 4] - '0') * 10;
     if (s >= 20) return s;
   }
-  // Workstation names (RTX A6000, RTX PRO): by PCI device id range.
-  if (g.device >= 0x2900) return 50;   // Blackwell
-  if (g.device >= 0x2600) return 40;   // Ada
-  if (g.device >= 0x2200) return 30;   // Ampere
-  if (g.device >= 0x1E00) return 20;   // Turing
   return 0;
 }
 

@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <array>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -97,13 +98,23 @@ bg3::settings::KVList forced_keys(const State& s);
 bool save_state(State& s, std::wstring* err);
 int effective_fg(const State& s);
 
+// Loaded values the known GPU cannot run, lowered in memory and written with the next change or at Play. Applying it
+// again (another GPU chosen) first restores what the last one lowered. An unknown GPU lowers nothing.
+struct GpuLowering {
+  std::map<int, std::pair<int, int>> changed;   // knob index -> (value in the file, lowered value)
+  void apply(State& s);
+};
+// --launch (Steam): what Play does in the window, without one. Lowers what the GPU cannot run and makes sure the file
+// names a preset. True when the caller must write the settings; `changes` names what was lowered.
+bool complete_for_launch(State& s, std::vector<std::string>* changes);
+
 // ---- game upscaler guard (game_dlss_guard, docs/TRACK_A_RR.md "Game upscaler guard") ----
 // BG3 rewrites graphicSettings.lsx from defaults (no DLSS) after a startup where it judged
 // DLSS unavailable; every later launch then never creates DLSS, so Ray Reconstruction never
 // runs. Pure text rewrite: ResolutionUpscaleType=3 (DLSS); DLSS2Mode=2 (Quality) only when
 // absent, so the player's own DLSS mode is kept. `changes` lists what was done.
 std::string guard_upscaler_text(const std::string& lsx, std::vector<std::string>* changes);
-// With game_dlss_guard=1 and rr=1: applies it to the player's graphicSettings.lsx (backup
+// With game_dlss_guard=1 and rr=1, unless the GPU is known to have no DLSS: applies it to the player's graphicSettings.lsx (backup
 // .lsx.bg3rtx-bak first). Returns a one-line note, empty when nothing changed.
 std::wstring guard_game_upscaler(const State& s);
 

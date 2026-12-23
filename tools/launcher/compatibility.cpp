@@ -5,11 +5,16 @@ namespace launcher {
 int default_adapter(const GraphicsInspection& probe) {
   int best = -1, best_score = -1;
   bool tie = false;
+  // The same model twice (two equal cards, or one card listed twice) has the same abilities: nothing to choose.
+  auto same_model = [&](int a, int b) {
+    const auto &x = probe.adapters[a].gpu, &y = probe.adapters[b].gpu;
+    return x.device && x.vendor == y.vendor && x.device == y.device;
+  };
   for (int i = 0; i < int(probe.adapters.size()); ++i) {
     const auto& g = probe.adapters[i].gpu;
     const int score = (g.discrete ? 4 : 0) + (g.ray_query ? 2 : 0) + (g.vendor == 0x10DE ? 1 : 0);
     if (score > best_score) best = i, best_score = score, tie = false;
-    else if (score == best_score) tie = true;
+    else if (score == best_score && !same_model(best, i)) tie = true;
   }
   return tie ? -1 : best;
 }

@@ -12,6 +12,7 @@ static std::wstring g_screenshot, g_review;
 static std::vector<int> g_tab_ids;
 static GraphicsInspection g_inspection;
 static int g_adapter=-1;
+static GpuLowering g_lowered;
 static bool g_screenshot_bottom=false, g_no_game=false;
 static float g_screenshot_scale=0;
 static int g_review_width=0;
@@ -254,16 +255,28 @@ static void browse() {
   DWORD opts=0;d->GetOptions(&opts);d->SetOptions(opts|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM);d->SetTitle(L"Choose game folder containing bin\\bg3.exe");
   if(SUCCEEDED(d->Show(g.wnd))){IShellItem* it=nullptr;if(SUCCEEDED(d->GetResult(&it))){PWSTR p=nullptr;if(SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH,&p))){auto dir=game_dir_from_path(p);g.dir=dir.empty()?p:dir;g.st.dlss5_runtime_status=launcher::dlss5::discovery_status(g.st,g.dir);CoTaskMemFree(p);rebuild();}it->Release();}}d->Release();
 }
+// The adapter the window starts from. No choice between different GPUs yet: the GPU counts as unknown.
+static void use_default_adapter() {
+  g_adapter=default_adapter(g_inspection);auto c=assess_compatibility(g_inspection,g_adapter);
+  g.st.caps=c.caps;g.st.have_gpu=g_adapter>=0;if(g.st.have_gpu){g.st.gpu=g_inspection.adapters[g_adapter].gpu;g.st.suggested=c.model_preset;}
+}
+// Same rule as the web window: what this GPU cannot run goes down in the window and is written by Save or Play.
+static void lower_for_gpu() {
+  g_lowered.apply(g.st);if(g_lowered.changed.empty())return;
+  std::wstring names;for(auto& [i,v]:g_lowered.changed){if(!names.empty())names+=L", ";names+=widen(st::kKnobs[i].label)+L": "+choice_label(st::kKnobs[i],v.second);}
+  g.message=L"Lowered to what this GPU can run: "+names+L". Save or Play writes it.";
+}
 static void report_problem() { launcher::web::native_report(g.wnd); }
 static bool save(bool) {
   auto shortcut_error=bg3::hotkeys::validate_all(g.st.shortcuts.data());
   if(!shortcut_error.empty()){status(widen(shortcut_error));return false;}
   if(!g.st.settings_readable){status(L"Settings could not be read. Close and retry before saving.");return false;}
-  auto preview=st::preview_dependencies(g.st.values,effective_settings(),g.st.caps,false,g.dev,g.experimental,opt_in());
+  const unsigned save_caps=g.st.have_gpu?g.st.caps:~0u;   // unknown GPU: needs count as supported
+  auto preview=st::preview_dependencies(g.st.values,effective_settings(),save_caps,false,g.dev,g.experimental,opt_in());
   if(!preview.changed.empty()){
     int policy=launcher::web::action_dialog(g.wnd,L"Review required settings",L"These options need other settings.",{{IDYES,L"Enable requirements"},{IDNO,L"Adjust options"},{IDCANCEL,L"Keep editing"}});
     if(policy==IDCANCEL)return false;
-    if(policy==IDYES)preview=st::preview_dependencies(g.st.values,effective_settings(),g.st.caps,true,g.dev,g.experimental,opt_in());
+    if(policy==IDYES)preview=st::preview_dependencies(g.st.values,effective_settings(),save_caps,true,g.dev,g.experimental,opt_in());
   }
   bool adjustments=!preview.changed.empty()||!preview.required_keys.empty();
   if(adjustments){
@@ -280,7 +293,9 @@ static bool save(bool) {
     text+=L"\n\nCancel keeps your edits.";
     if(launcher::web::action_dialog(g.wnd,L"Review required settings",text,{{IDOK,L"Apply changes"},{IDCANCEL,L"Cancel"}})!=IDOK)return false;
   }
-  if(!preview.blocked.empty()){std::wstring t=L"Settings not saved. Check these requirements:\n";for(auto& b:preview.blocked)t+=L"\n"+widen(b);MessageBoxW(g.wnd,t.c_str(),L"Review requirements",MB_OK|MB_ICONWARNING);return false;}
+  // Only what the player just turned up can refuse a save; what was already in the file never does.
+  const auto refused=st::refused_choices(g.st.values,g.saved,preview.values,save_caps);
+  if(!refused.empty()){std::wstring t=L"Settings not saved. Check these requirements:\n";for(auto& b:refused)t+=L"\n"+widen(b);MessageBoxW(g.wnd,t.c_str(),L"Review requirements",MB_OK|MB_ICONWARNING);return false;}
   State candidate=g.st;candidate.values=preview.values;
   auto forced=forced_keys(candidate);forced.insert(forced.end(),preview.required_keys.begin(),preview.required_keys.end());
   g.ab_selection.append(forced);
@@ -295,7 +310,7 @@ static bool save(bool) {
   g.ab_selection.pending=false;
   g.st.user_text=text;g.st.user=after;g.st.values=preview.values;g.st.loaded=preview.values;g.st.loaded_dlss5_runtime_path=g.st.dlss5_runtime_path;for(int i=0;i<bg3::hotkeys::kCount;++i)g.st.loaded_shortcuts[i]=g.st.shortcuts[i];
   if(!save_game_dir(g.dir,&err)){status(L"Game folder not saved. "+err);return false;}
-  g.saved_experimental=g.experimental;g.saved=g.st.values;g.saved_preset=g.st.preset;g.saved_dir=g.dir;
+  g_lowered.changed.clear();g.saved_experimental=g.experimental;g.saved=g.st.values;g.saved_preset=g.st.preset;g.saved_dir=g.dir;
   status(L"Saved.");rebuild();return true;
 }
 static void select_preset(int p) {
@@ -331,7 +346,7 @@ static void command(int id,int code,HWND source) {
   if(id==ADAPTER&&code==CBN_SELCHANGE){
     g_adapter=int(SendMessageW(source,CB_GETCURSEL,0,0))-1;
     auto c=assess_compatibility(g_inspection,g_adapter);g.st.caps=c.caps;g.st.suggested=c.model_preset;g.st.have_gpu=g_adapter>=0;
-    if(g.st.have_gpu)g.st.gpu=g_inspection.adapters[g_adapter].gpu;rebuild();return;
+    if(g.st.have_gpu)g.st.gpu=g_inspection.adapters[g_adapter].gpu;lower_for_gpu();rebuild();return;
   }
   if(id==GAME&&code==EN_CHANGE){int n=GetWindowTextLengthW(source);std::wstring t(n+1,L'\0');GetWindowTextW(source,t.data(),n+1);t.resize(n);g.dir=t;footer();return;}
   if(id>=PRESET_LOW&&id<PRESET_LOW+st::kPresetCount&&code==BN_CLICKED){select_preset(id-PRESET_LOW);footer();return;}
@@ -343,7 +358,7 @@ static void command(int id,int code,HWND source) {
       rebuild();SetFocus(control(g.body,EXPAND));break;
     case NEXT:{int previous=g.stage;g.stage=std::min(4,g.stage+1);std::wstring err;if(!persist(&err)){g.stage=previous;status(L"Setup progress could not be saved. "+err);}else rebuild();break;}
     case SAVE:save(false);break;case PLAY:play();break;
-    case DISCARD:for(int i=0;i<bg3::hotkeys::kCount;++i)g.st.shortcuts[i]=g.st.loaded_shortcuts[i];g.experimental=g.saved_experimental;g.ab_selection.pending=false;g.st.values=g.saved;g.st.preset=g.saved_preset;g.dir=g.saved_dir;g.st.dlss5_runtime_path=g.st.loaded_dlss5_runtime_path;g.st.dlss5_runtime_status=launcher::dlss5::discovery_status(g.st,g.dir);rebuild();break;
+    case DISCARD:for(int i=0;i<bg3::hotkeys::kCount;++i)g.st.shortcuts[i]=g.st.loaded_shortcuts[i];g.experimental=g.saved_experimental;g.ab_selection.pending=false;g.st.values=g.saved;g.st.preset=g.saved_preset;g.dir=g.saved_dir;g.st.dlss5_runtime_path=g.st.loaded_dlss5_runtime_path;g.st.dlss5_runtime_status=launcher::dlss5::discovery_status(g.st,g.dir);g.message.clear();g_lowered.changed.clear();lower_for_gpu();rebuild();break;
     case RESET:select_preset(g.st.preset);break;
     case CLOSE:SendMessageW(g.wnd,WM_CLOSE,0,0);break;
     case BROWSE:browse();break;
@@ -355,7 +370,7 @@ static void command(int id,int code,HWND source) {
     case NOTICES:{auto path=root_dir()+L"\\THIRD_PARTY.md";if(!file_exists(path))path=root_dir()+L"\\docs\\release\\THIRD_PARTY.md";ShellExecuteW(g.wnd,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;}
     case REPORT:report_problem();break;
     case ERROR_DETAILS:if(launcher::web::action_dialog(g.wnd,L"Error details",g.message+L"\n\nOpen a problem report?",{{IDYES,L"Report a problem"},{IDCANCEL,L"Close"}})==IDYES)report_problem();break;
-    case RETRY:g.st.have_gpu=false;g.st.caps=0;g.gpu_err.clear();detect_gpu(g.st,&g.gpu_err);g_inspection=inspect_graphics();g_adapter=default_adapter(g_inspection);g.st.caps=assess_compatibility(g_inspection,g_adapter).caps;rebuild();break;
+    case RETRY:g.st.have_gpu=false;g.st.caps=0;g.gpu_err.clear();detect_gpu(g.st,&g.gpu_err);g_inspection=inspect_graphics();use_default_adapter();lower_for_gpu();rebuild();break;
     case LOG:ShellExecuteW(g.wnd,L"open",(root_dir()+L"\\bg3rtx.log").c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;
     case FOLDER:ShellExecuteW(g.wnd,L"open",root_dir().c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;
   }
@@ -419,10 +434,11 @@ static int run_window(HINSTANCE inst,const std::wstring& game_arg) {
   g.font=CreateFontW(-S(15),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,DEFAULT_PITCH,g.high_contrast||!have_font?L"Segoe UI":L"Lato");
   g.bold=CreateFontW(-S(21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,DEFAULT_PITCH,g.high_contrast||!have_font?L"Segoe UI":L"Lato");g.bg=CreateSolidBrush(background());
   load_state(g.st);g.st.caps=0;detect_gpu(g.st,&g.gpu_err);g.dev=st::dev_mode(st::lookup(saved_settings(),"dev"));
-  g_inspection=inspect_graphics();g_adapter=default_adapter(g_inspection);g.st.caps=assess_compatibility(g_inspection,g_adapter).caps;
+  g_inspection=inspect_graphics();use_default_adapter();
   g.experimental=st::map_int(saved_settings(),"experimental_options",0)==1;
   g.saved_experimental=g.experimental;
   g.st.values=st::presentation_values(saved_settings(),g.dev,opt_in());g.saved=g.st.values;g.saved_preset=g.st.preset;
+  if(g_review.empty())lower_for_gpu();
   g.dir=game_arg.empty()?saved_game_dir():game_arg;if(!valid_game_dir(g.dir)&&g_screenshot.empty())g.dir=detect_game_dir();g.saved_dir=g.dir;
   std::string state;read_file(ui_path(),state);auto config=st::parse_ini(state);g.stage=std::clamp(std::atoi(st::lookup(config,"onboarding").c_str()),0,4);
   if(g.stage<4&&game_arg.empty()&&!st::lookup(config,"onboarding_game").empty())g.dir=widen(st::lookup(config,"onboarding_game"));

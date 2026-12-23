@@ -369,6 +369,30 @@ bool save_state(State& s, std::wstring* err) {
   return true;
 }
 
+void GpuLowering::apply(State& s) {
+  for (auto& [i, v] : changed)
+    if (s.values[i] == v.second) s.values[i] = v.first;
+  changed.clear();
+  if (!s.have_gpu) return;
+  const std::vector<int> before = s.values;
+  for (int i : st::lower_unsupported(s.values, s.caps)) changed[i] = {before[i], s.values[i]};
+}
+
+bool complete_for_launch(State& s, std::vector<std::string>* changes) {
+  st::Map raw;
+  st::apply_layer(raw, s.base);
+  st::apply_layer(raw, s.user);
+  // Hidden and hand-edited keys stay as the file has them, as in the window.
+  s.values = st::presentation_values(raw, st::dev_mode(st::lookup(raw, "dev")), st::map_int(raw, "experimental_options", 0) == 1);
+  GpuLowering low;
+  low.apply(s);
+  if (changes)
+    for (auto& [i, v] : low.changed)
+      changes->push_back(std::string(st::kKnobs[i].label) + ": " + st::kKnobs[i].choices[v.first].label + " -> " +
+                         st::kKnobs[i].choices[v.second].label);
+  return !low.changed.empty() || !s.user.count("preset");
+}
+
 int effective_fg(const State& s) {
   st::Map raw;
   st::apply_layer(raw, s.base);
@@ -423,6 +447,7 @@ std::wstring guard_game_upscaler(const State& s) {
   st::apply_layer(raw, s.user);
   if (std::atoi(st::lookup(raw, "game_dlss_guard").c_str()) != 1) return {};
   if (std::atoi(st::lookup(raw, "rr").c_str()) != 1) return {};
+  if (s.have_gpu && !(s.caps & st::kCapDlss)) return {};   // DLSS cannot run here: keep the player's FSR or XeSS
   wchar_t local[MAX_PATH] = {};
   DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
   if (!n || n >= MAX_PATH) return {};

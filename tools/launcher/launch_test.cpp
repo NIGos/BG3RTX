@@ -89,6 +89,9 @@ int main() {
     check(guard_game_upscaler(g).empty());                                         // switched off
     g.base=bg3::settings::parse_ini("rr=0\ngame_dlss_guard=1\n");
     check(guard_game_upscaler(g).empty());                                         // RR off: nothing to protect
+    g.base=bg3::settings::parse_ini("rr=1\n");g.have_gpu=true;g.caps=bg3::settings::kCapRayQuery;
+    check(guard_game_upscaler(g).empty()&&read_file(lsx,text)&&text==reset);          // a GPU without DLSS keeps FSR or XeSS
+    g.have_gpu=false;
     g.base=bg3::settings::parse_ini("rr=1\n");                                     // key absent: default on
     check(read_file(lsx,text)&&text==reset);
     check(guard_game_upscaler(g).find(L"set back to DLSS")!=std::wstring::npos);

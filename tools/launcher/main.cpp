@@ -33,7 +33,8 @@ static std::wstring g_out_file;
 
 static void emit(const std::wstring& s) { g_out += s; }
 
-static void flush_output() {
+// `quiet`: no message box without a console (a start through Steam that worked shows no window).
+static void flush_output(bool quiet = false) {
   if (g_out.empty()) return;
   std::string utf8 = narrow(g_out);
   if (!g_out_file.empty()) {
@@ -45,6 +46,7 @@ static void flush_output() {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) h = GetStdHandle(STD_OUTPUT_HANDLE);
   }
   if (!h || h == INVALID_HANDLE_VALUE) {
+    if (quiet) return;
     MessageBoxW(nullptr, g_out.c_str(), L"BG3RTX", MB_OK);
     return;
   }
@@ -203,6 +205,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       } else {
         DWORD pid = 0;
         if (game_launch) {
+          const GraphicsInspection probe = inspect_graphics();
+          const int adapter = default_adapter(probe);
+          s.have_gpu = adapter >= 0;
+          if (s.have_gpu) { s.gpu = probe.adapters[adapter].gpu; s.caps = st::gpu_caps(s.gpu); }
+          std::vector<std::string> lowered;
+          if (s.settings_readable && complete_for_launch(s, &lowered)) {
+            std::wstring save_err;
+            // A file that cannot be written never stops the game: it starts with what is on disk.
+            if (!save_state(s, &save_err)) emit(L"settings not completed: " + save_err + L"\n");
+            else for (auto& line : lowered) emit(L"lowered for this GPU: " + widen(line) + L"\n");
+          }
+          p = make_plan(game_dir, exe, game_args, clean, effective_fg(s));
           std::wstring runtime_note;
           if (!launcher::dlss5::stage(s, game_dir, runtime_note, err)) {
             emit(L"error: " + err + L"\n"); rc = 1; flush_output(); return rc;
@@ -216,6 +230,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       }
     }
   }
-  flush_output();
+  flush_output(do_launch && !dry && rc == 0);
   return rc;
 }
