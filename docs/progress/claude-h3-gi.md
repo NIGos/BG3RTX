@@ -17,3 +17,5 @@
 - GI-6 skipped: `rt_strength` below 1 is a developer key; the fix would change the default sun resolve shader.
 - Tests: `sun_trust_test` (fake host: counters flag, roof query after a gap, copy source rule), `gi_source_test`.
 - No shader file changed: `shaders/variants.txt` delta 0, SPIR-V identical by construction.
+- `build.ps1 -Test`: 244 tests, 239 passed, 4 skipped (no asset database or logs in this tree), 1 failed: the fixture of
+  `core_resource_init_test` lacked the new `retire_*` functions; fixed, rerun alone and passed.
