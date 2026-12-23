@@ -1,0 +1,340 @@
+{
+  "name": "gm-s8-gi-mv",
+  "save": "Water Queens House",
+  "session": false,
+  "traces": 0,
+  "hold": 120,
+  "timeout": 823,
+  "max_minutes": 10,
+  "repeat": 1,
+  "live_batch": "gi-mv",
+  "fail_fast": false,
+  "stop_on_dump": false,
+  "set": "preset=ultra,dev=1,fg=3,fps_cap=0,reflex=1,rt_capture_wide_split=1,headless=0,crash_dump=1,detailed_logging=1,cpu_timing=1,rt_stats_period_frames=120,rt_timing_frames=120,rt_scene_wait_log_frames=120,fg_state_every=120,dump_images=1,dump_png_width=1280,dump_raw=0,dump_preview_f32=0,dump_shaders=0,pan_capture=0,pan_inputs=0,pan_prepare=0,rt_debug=0,ls_debug=0,gi_debug=0,rf_debug=0,rr_show=0,rt_stats=0,rt_primary_check=0,rt_occ_stats=0,ls_stats=0,ls_check=0,rf_stats=0,qa_exposure_hold=0,replay_pack=0,replay_pack_cap_mb=2048,gi_mv_copy=0",
+  "args": [
+    "-RealPresent",
+    "-Move",
+    "-MovePlan",
+    "tools/live_batches_staged/gi_mv/plans/gm-s8-gi-mv.json"
+  ],
+  "patterns": [
+    "\\[auto\\]",
+    "\\[cfg\\]",
+    "\\[hot\\]",
+    "\\[stats\\]",
+    "\\[watch\\]",
+    "\\[pace\\]",
+    "\\[mem\\]",
+    "\\[vram\\]",
+    "\\[cpu\\]",
+    "\\[bvh\\] last",
+    "\\[rt\\] scene",
+    "rt passes: GPU cost",
+    "gi: GPU cost",
+    "gi: trace pass",
+    "ls: local-light shadow pass GPU median",
+    "rf: reflection pass GPU median",
+    "\\[ngx\\] gpu RR:",
+    "\\[rrpost\\] gpu",
+    "\\[sl\\] gpu FG input copy:",
+    "\\[sl\\] DLSS-G frame",
+    "\\[water\\] \\w+ GPU",
+    "\\[hair primary\\] (?:frame|live|strand G-buffer)",
+    "\\[hair groom\\] (?:frame|pixel LOD)",
+    "\\[hair fibre\\]",
+    "\\[dlss5\\]",
+    "\\[crash\\]",
+    "VK_ERROR",
+    "\\[log\\]",
+    "\\[geo\\] RT capture",
+    "\\[cascade\\] (?:capture|casters)",
+    "\\[bvh\\] mesh (?:cache|pool)",
+    "\\[trace\\]",
+    "\\[rrpost\\] exposure",
+    "gi: motion vectors",
+    "gi: gi_mv_copy",
+    "\\[replay\\]"
+  ],
+  "expect": [
+    "\\[auto\\] scene ready",
+    "\\[hot\\] core generation \\d+ loaded",
+    "\\[cfg\\] settings read",
+    "\\[ngx\\] RR create .*: Success",
+    "\\[trace\\] frame \\d+ written",
+    "\\[rrpost\\] exposure held \\(qa_exposure_hold=1\\) at EV [-0-9.]+",
+    "gi: gi_mv_copy: motion vector copy \\d+x\\d+ allocated"
+  ],
+  "expect_every": [
+    {
+      "name": "rt passes GPU ms in every window",
+      "select": "rt passes: GPU cost",
+      "match": "rt passes: GPU cost",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "GI GPU ms in every window",
+      "select": "gi: GPU cost",
+      "match": "gi: GPU cost",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "scene build GPU ms in every window",
+      "select": "\\[rt\\] scene build GPU",
+      "match": "\\[rt\\] scene build GPU",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "scene wait in every window",
+      "select": "\\[rt\\] scene wait: \\d+ frames",
+      "match": "\\[rt\\] scene wait: \\d+ frames",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "rendered frame time in every window",
+      "select": "\\[pace\\] rendered frame time over \\d+ frames",
+      "match": "\\[pace\\] rendered frame time over \\d+ frames",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "CPU submit in every window",
+      "select": "\\[watch\\] presents",
+      "match": "\\[watch\\] presents",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "VRAM used and budget in every window",
+      "select": "\\[mem\\] device-local VRAM",
+      "match": "\\[mem\\] device-local VRAM",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "RR GPU ms in every window",
+      "select": "\\[ngx\\] gpu RR:",
+      "match": "\\[ngx\\] gpu RR:",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-on",
+        "pan-on-q",
+        "pan-on-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "has_mv on in every ON window",
+      "select": "gi: motion vectors \\(",
+      "match": "motion vectors \\(\\d+ frames, gi_mv_copy 1\\): has_mv 1 on 1[12]\\d;",
+      "windows": [
+        "static-on",
+        "pan-on-q",
+        "pan-on-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    },
+    {
+      "name": "has_mv counted in every OFF window",
+      "select": "gi: motion vectors \\(",
+      "match": "motion vectors \\(\\d+ frames, gi_mv_copy 0\\): has_mv 1 on \\d+;",
+      "windows": [
+        "static-off-a",
+        "pan-off-a-q",
+        "pan-off-a-e",
+        "static-off-b",
+        "pan-off-b-q",
+        "pan-off-b-e"
+      ],
+      "period_frames": 120,
+      "sample_frames": 120,
+      "min": 1
+    }
+  ],
+  "forbid": [
+    "\\[crash\\] exception 0x",
+    "VK_ERROR_DEVICE_LOST",
+    "\\[hot\\] core (rejected|faulted)",
+    "FAILED, keeping previous",
+    "compile call failed",
+    "RR creation failed",
+    "\\[log\\] reached \\d+ MB",
+    "\\bnon-?finite(?: terms)?\\s*[:=]?\\s+[1-9]\\d*\\b"
+  ],
+  "expect_runner": [
+    "\\[motion-plan\\] complete phases=17\\b",
+    "^Run ended: done"
+  ],
+  "live_flow": {
+    "expected_fps": 60,
+    "settings_latency_s": 1,
+    "trace_stall_s": 3,
+    "startup_only": [
+      "fg",
+      "replay_pack_cap_mb"
+    ],
+    "fps_windows": [
+      {
+        "state": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "fps": 28.517110266168373,
+        "windows": 76,
+        "logs": [
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.075628.log",
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.194541.log",
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.200936.log",
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\lv-s8-ultra.1.153525.log"
+        ]
+      },
+      {
+        "state": [
+          1,
+          0,
+          1,
+          0,
+          0
+        ],
+        "fps": 29.88047808762515,
+        "windows": 6,
+        "logs": [
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.075628.log",
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.194541.log",
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\final-s8-ultra-high.1.200936.log"
+        ]
+      },
+      {
+        "state": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "fps": 20.270270270326076,
+        "windows": 2,
+        "logs": [
+          "E:\\Storage\\Code Projects\\BG3RTX\\captures\\queue\\logs\\lv-s8-ultra.1.153525.log"
+        ]
+      }
+    ],
+    "trace_export": {
+      "seconds": 0.37299999999959255,
+      "quantile": 0.95,
+      "samples": 46,
+      "maximum": 0.43399999999383
+    },
+    "trace_capture_stall": {
+      "seconds": 2.80802,
+      "source": "final-stock-hair-dialogue1.1.062427.log",
+      "quantile": 0.95,
+      "samples": 40,
+      "maximum": 3.1538600000000003,
+      "logs": 11
+    }
+  },
+  "estimated_phase_seconds": 198.654,
+  "post_gate": false,
+  "purpose": "gi_mv_copy 0 / 1 / 0 at S8, Ultra, FG 3x, unfocused: per state a static window, a pan Q and E and 3 float traces with the exposure held; then one GI replay pack in motion. Decides whether the GI and the reflections run without motion vectors today (has_mv) and whether the copy supplies them at unchanged energy and cost. STAGED, not authorized.",
+  "window_mode": "visible_unfocused_fg"
+}
