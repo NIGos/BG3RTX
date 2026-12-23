@@ -175,6 +175,13 @@ int main(int argc, char** argv) {
     t[kV3HeaderBytes + 4] ^= 1;   // LOD 0 points no longer match the strands
     CHECK(!decode_v3_lod(t.data(), t.size(), 0, lzms_inflate, bytes));
     CHECK(!decode_v3_lod(v3.data(), v3.size(), 3, lzms_inflate, bytes));   // no such LOD
+    // A stream size the header does not imply is refused before the stream is allocated or inflated.
+    t = v3;
+    const uint64_t huge = uint64_t(1) << 31;
+    std::memcpy(&t[kV3HeaderBytes + 16 * 3 + 16], &huge, 8);
+    static int inflated = 0;
+    CHECK(!decode_v3_lod(t.data(), t.size(), 0, [](const uint8_t*, size_t, uint8_t*, size_t) { ++inflated; return false; }, bytes));
+    CHECK(inflated == 0);
     Asset a;
     CHECK(!parse(v3.data(), v3.size(), a));   // the v2 parser refuses v3
   }

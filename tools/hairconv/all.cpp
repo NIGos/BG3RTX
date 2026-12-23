@@ -47,13 +47,6 @@ using Clock = std::chrono::steady_clock;
 double secs(Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); }
 void say(const std::string& s) { printf("%s\n", s.c_str()); fflush(stdout); }
 
-std::wstring widen(const std::string& s) {
-  if (s.empty()) return {};
-  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
-  std::wstring w(size_t(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
-  return w;
-}
 std::string lower(std::string s) {
   for (char& c : s) c = char(tolower(static_cast<unsigned char>(c)));
   return s;
@@ -67,7 +60,7 @@ bool keep_name(const std::string& n) {
 
 // The Data folder: the given folder, or its Data subfolder (the install folder).
 std::wstring data_dir(const std::string& game) {
-  const fs::path p = widen(game);
+  const fs::path p = path_of(game);
   std::error_code ec;
   if (fs::exists(p / L"Data" / L"Shared.pak", ec) || fs::exists(p / L"Data" / L"Gustav.pak", ec)) return (p / L"Data").wstring();
   return p.wstring();
@@ -193,7 +186,7 @@ int run_all(int argc, char** argv) {
     else positional.push_back(a);
   }
   SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-  const fs::path rdir = widen(report_dir);
+  const fs::path rdir = path_of(report_dir);
   auto status_unavailable = [&](const std::string& why) {
     fprintf(stderr, "bg3rtx_hairconv --all: %s\n", why.c_str());
     if (!report_dir.empty()) {
@@ -215,7 +208,7 @@ int run_all(int argc, char** argv) {
                        "(for example from your LSLib ExportTool download).");
     return 3;
   }
-  if (!gr.load(widen(granny_path), &error)) { status_unavailable(error); return 3; }
+  if (!gr.load(path_of(granny_path).wstring(), &error)) { status_unavailable(error); return 3; }
   const auto start = Clock::now();
   pak::Set ps;
   ps.set_filter(keep_name);
@@ -229,18 +222,19 @@ int run_all(int argc, char** argv) {
     granny::File f;
     if (!ps.read(positional[0], raw, &error) || !gr.read(raw.data(), raw.size(), f, &error)) { fprintf(stderr, "%s\n", error.c_str()); return 1; }
     const std::vector<uint8_t> bytes = granny::dump_bytes(f);
-    return write_text(widen(positional[1]), std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())) ? 0 : 1;
+    return write_text(path_of(positional[1]), std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())) ? 0 : 1;
   }
 
   // ---- catalogue (cached by the packages' fingerprint)
   std::vector<catalogue::Style> all;
   const std::string fingerprint = ps.fingerprint();
   const fs::path cat_path = rdir / "all_catalogue.tsv";
-  if (!report_dir.empty()) fs::create_directories(rdir);
-  if (report_dir.empty() || !catalogue::load(cat_path.string(), fingerprint, all)) {
+  for (const std::string& s : ps.skipped()) say("[hairconv all] package skipped: " + s);
+  if (!report_dir.empty()) { std::error_code ec; fs::create_directories(rdir, ec); }
+  if (report_dir.empty() || !catalogue::load(utf8_of(cat_path), fingerprint, all)) {
     if (!catalogue::styles(ps, all, say, &error)) { status_unavailable("catalogue: " + error); return 4; }
     catalogue::classify(ps, all, say);
-    if (!report_dir.empty()) catalogue::save(cat_path.string(), fingerprint, all);
+    if (!report_dir.empty()) catalogue::save(utf8_of(cat_path), fingerprint, all);
   } else {
     say("[hairconv all] catalogue: " + std::to_string(all.size()) + " rows (cached)");
   }
@@ -248,7 +242,7 @@ int run_all(int argc, char** argv) {
   std::vector<catalogue::Style> rows;
   std::set<std::string> wanted;
   if (!names_file.empty()) {
-    const std::string text = read_text(widen(names_file));
+    const std::string text = read_text(path_of(names_file));
     size_t a = 0;
     while (a < text.size()) {
       size_t b = text.find('\n', a);
@@ -293,12 +287,15 @@ int run_all(int argc, char** argv) {
     keys[i] = std::string(kVersion) + (full ? "|full" : "|cheap") + (accept_review ? "|review" : "") + "|" + s.mesh + "|" +
               entry_text(ps, s.gr2) + "|" + (s.mask.empty() ? std::string("no mask") : entry_text(ps, s.mask));
     const auto it = state.find(s.name);
-    if (it == state.end() || it->second.first != keys[i]) todo.push_back(i);
+    if (it != state.end() && it->second.first == keys[i] && !stale(it->second.second, out_dir)) continue;
+    if (it != state.end()) state.erase(it);   // not finished: the counts and an interrupted run must see it as open
+    todo.push_back(i);
   }
   const Options opt{out_dir, threads, full, accept_review};
   std::mutex mu;
   std::atomic<size_t> next{0};
-  size_t done = 0, rejects = 0;
+  size_t done = 0, rejects = 0, io_failed = 0;
+  int write_failed = 0;   // in a row
   std::vector<std::string> records;
   std::vector<double> run_seconds;
   auto last = Clock::now();
@@ -310,7 +307,7 @@ int run_all(int argc, char** argv) {
     write_text(state_path, text);
     uint64_t bytes = 0;
     std::error_code ec;
-    for (auto& e : fs::directory_iterator(widen(out_dir), ec))
+    for (auto& e : fs::directory_iterator(path_of(out_dir), ec))
       if (e.path().extension() == ".hgrm") bytes += e.file_size(ec);
     int per_total[7] = {}, per_done[7] = {};
     size_t ready = 0, finished = 0, review = 0, rej = 0;
@@ -367,7 +364,7 @@ int run_all(int argc, char** argv) {
     std::lock_guard<std::mutex> lock(mu);
     save(true);
   }
-  if (!export_dir.empty()) fs::create_directories(widen(export_dir));
+  if (!export_dir.empty()) { std::error_code ec; fs::create_directories(path_of(export_dir), ec); }
   auto convert_one = [&](const catalogue::Style& s, const std::string& extra) -> Rec {
     std::vector<uint8_t> raw;
     std::string e;
@@ -397,7 +394,7 @@ int run_all(int argc, char** argv) {
       if (grid_ref) { double fit; detect_tile_grid(ref, x.grid, &fit); x.has_grid = true; }
       std::string safe;
       for (char c : s.name) safe += (isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') ? c : '_';
-      write_hcap_v1(fs::path(widen(export_dir)) / widen(safe + ".hcap"), x);
+      write_hcap_v1(path_of(export_dir) / path_of(safe + ".hcap"), x);
     }
     return process(s.name, in, grid_ref, opt, extra);
   };
@@ -412,10 +409,24 @@ int run_all(int argc, char** argv) {
                                   std::to_string(s.lod) + ", \"mask\": \"" + json_escape(s.mask) + "\", \"visual\": \"" +
                                   json_escape(s.visual) + "\", \"category\": \"" + json_escape(s.category) + "\", \"tier\": \"" +
                                   catalogue::kTierNames[s.tier] + "\"";
-        Rec r = convert_one(s, extra);
+        Rec r;
+        try {
+          r = convert_one(s, extra);
+        } catch (const std::bad_alloc&) {
+          r = reject(s.name, "out of memory", extra);
+        }
         const double took = secs(t0);
         std::lock_guard<std::mutex> lock(mu);
-        state[s.name] = {keys[i], r.json};
+        const std::string why = r.reasons.empty() ? std::string() : r.reasons.back();
+        const bool io = r.verdict == "reject" && io_failure(why);
+        if (io) {
+          ++io_failed;
+          say("[hairconv all] " + s.name + ": " + why);
+        } else {
+          state[s.name] = {keys[i], r.json};
+        }
+        write_failed = io && write_failure(why) ? write_failed + 1 : 0;
+        if (write_failed >= kMaxWriteFailures) next = todo.size();
         records.push_back(r.json);
         run_seconds.push_back(took);
         ++done;
@@ -444,10 +455,14 @@ int run_all(int argc, char** argv) {
   if (!json_path.empty()) {
     std::string j = "[\n";
     for (size_t i = 0; i < records.size(); ++i) j += (i ? ",\n" : "") + records[i];
-    write_text(widen(json_path), j + "\n]\n");
+    write_text(path_of(json_path), j + "\n]\n");
   }
   say("[hairconv all] complete in " + std::to_string(int(secs(start))) + "s: " + std::to_string(done) + " styles converted, " +
       std::to_string(rejects) + " rejects");
+  if (io_failed) {   // the launcher shows the last line of a failed run
+    say(io_message(io_failed, write_failed > 0));
+    return kExitIo;
+  }
   return 0;
 }
 

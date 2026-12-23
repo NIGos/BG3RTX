@@ -1532,6 +1532,8 @@ int main() {  test_round3();
   CHECK(!parse(b.data(), b.size(), a));                       // triangle out of range
   b = asset(0.0001f, 1, 2);
   CHECK(!parse(b.data(), b.size(), a));                       // segment past the last point
+  b = asset(0.0001f, 1, 0xFFFFFFFFu);
+  CHECK(!parse(b.data(), b.size(), a));                       // an index whose + 1 wraps
   b = asset();
   CHECK(!parse(b.data(), b.size() - 1, a));                   // truncated
   b[0] = 'X';

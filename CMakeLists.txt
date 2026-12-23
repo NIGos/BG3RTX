@@ -384,7 +384,8 @@ target_link_libraries(bg3rtx_hairconv PRIVATE hairconv_core Cabinet)
 add_dependencies(bg3rtx_launcher bg3rtx_hairconv)
 add_executable(hairconv_test tests/hairconv_test.cpp)
 target_link_libraries(hairconv_test PRIVATE hairconv_core Cabinet)
-add_test(NAME hairconv_test COMMAND hairconv_test ${CMAKE_SOURCE_DIR}/tests/fixtures/hairconv)
+add_dependencies(hairconv_test bg3rtx_hairconv)   # it runs the converter in accented and Cyrillic folders
+add_test(NAME hairconv_test COMMAND hairconv_test ${CMAKE_SOURCE_DIR}/tests/fixtures/hairconv $<TARGET_FILE:bg3rtx_hairconv>)
 # --all inputs (roadmap 2f): synthetic LSPK v18 (LZ4 block / frame, zstd refused), patch override, catalogue, synthetic
 # GR2 walk without granny2.dll, Pillow-compatible DXT5, and the granny-less path (exit 3, "unavailable").
 add_executable(hairconv_all_test tests/hairconv_all_test.cpp)

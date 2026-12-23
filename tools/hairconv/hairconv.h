@@ -6,6 +6,7 @@
 // (locate, run cuts, dedupe pairs); doubles where numpy uses float64.
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <utility>
@@ -107,6 +108,12 @@ Head head_from_roots(const Groom& g);   // capture.head_from_roots
 // ---- validation (render.py, batch.process; tools/hairconv/validate.cpp) ----
 struct Validation { std::vector<double> iou, coverage, radiance, ratio; };   // ratio: strand / card opacity per view
 Validation validate_full(const Mesh& m, const Mask& mask, const Groom& g, const Head& head, int threads);
+
+// ---- paths ----
+// Every std::string path in the converter is UTF-8 (main.cpp converts the wide command line): never fs::path(string) or
+// path::string(), which use the ANSI code page and fail or throw on names it cannot hold.
+std::filesystem::path path_of(const std::string& utf8);
+std::string utf8_of(const std::filesystem::path& p);
 
 // ---- output (asset.py / storage.py) ----
 // uint64 ids of layer/mesh_content_id.h v1 (positions) and common/hair_groom_asset.h (index only).

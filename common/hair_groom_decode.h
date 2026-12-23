@@ -3,13 +3,29 @@
 // read_lod_async), shared with its unit test. Not thread-safe: the caller holds its own lock.
 // User log 2026-11-14 22:12-22:27 (RTX Hair on): 228 synchronous decodes inside the scene build, median 47 ms,
 // max 203 ms, 15.6 s in all; several per second when a group of characters comes into view.
+#include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <map>
+#include <thread>
 #include <utility>
 
 namespace bg3::hair_groom {
 enum class LodDecode { Pending, Ready, Failed };
+
+// Opens a file for reading; when another program holds it (the converter replacing it, a virus scan) tries again every
+// 100 ms, `tries` times in all. A missing file is not waited for. Only a worker thread passes tries > 1.
+inline FILE* open_retry(const char* path, int tries) {
+  for (;;) {
+    FILE* f = nullptr;
+    const errno_t e = fopen_s(&f, path, "rb");
+    if (e == 0 && f) return f;
+    if (e == ENOENT || --tries <= 0) return nullptr;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
 
 // At most `capacity` decodes are in flight or waiting to be taken (each holds one LOD's bytes). A finished
 // decode nobody asked about for `stale` frames gives its slot to a new request; one in flight is never dropped.
