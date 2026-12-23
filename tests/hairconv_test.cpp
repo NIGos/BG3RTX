@@ -7,6 +7,13 @@
 #include "../common/hair_groom_v3.h"
 #include "../common/hair_groom_lzms.h"
 
+#include "../tools/hairconv/pipeline.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -34,12 +41,78 @@ static double field(const std::string& j, const std::string& key, int index = -1
   return std::strtod(j.c_str() + at + strspn(j.c_str() + at, " \n"), nullptr);
 }
 
-int main(int argc, char** argv) {
-  CHECK(argc >= 2);
+namespace fs = std::filesystem;
+// The converter as the launcher starts it: a wide command line. Returns its exit code.
+static int convert_with(const std::wstring& exe, const fs::path& captures, const fs::path& out, const fs::path& report) {
+  std::wstring cmd = L"\"" + exe + L"\" \"" + captures.wstring() + L"\" --out \"" + out.wstring() + L"\" --report-dir \"" +
+                     report.wstring() + L"\" --threads 2 --jobs 1 --check cheap";
+  STARTUPINFOW si{sizeof si};
+  PROCESS_INFORMATION pi{};
+  CHECK(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi));
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(pi.hProcess, &code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return int(code);
+}
+// Runs in folders the ANSI code page cannot hold; a deleted groom, a file in use, and states older versions wrote.
+static void runs(const fs::path& fixture, const std::wstring& exe, const std::string& groom) {
+  const fs::path dir = fs::temp_directory_path() / (L"hairconv_test_" + std::to_wstring(GetCurrentProcessId()));
+  int folder = 0;
+  for (const wchar_t* name : {L"Jos\u00e9 \u00dcber", L"\u0416\u0435\u043d\u044f", L"\u9aea \u0142"}) {
+    const fs::path root = dir / name, captures = root / L"hair_capture", out = root / L"hair_grooms", rep = root / L"hair_batch";
+    fs::create_directories(captures);
+    fs::copy_file(fixture / "cards.hcap", captures / L"cards.hcap");
+    const fs::path hgrm = out / groom, state = rep / "state.json";
+    CHECK(convert_with(exe, captures, out, rep) == 0 && fs::exists(hgrm));
+    CHECK(text(rep / "preparation.json").find("\"line\": \"1 of 1 styles ready") != std::string::npos);
+    if (folder++) continue;   // the state rules once
+    // Unchanged: nothing is converted again and the state stays as it is.
+    const std::string good = text(state);
+    const auto written = fs::last_write_time(hgrm);
+    CHECK(convert_with(exe, captures, out, rep) == 0 && fs::last_write_time(hgrm) == written && text(state) == good);
+    // The groom was deleted (or the state belongs to another install folder): converted again.
+    fs::remove(hgrm);
+    CHECK(convert_with(exe, captures, out, rep) == 0 && fs::exists(hgrm));
+    CHECK(convert_with(exe, captures, root / L"other", rep) == 0 && fs::exists(root / L"other" / groom));
+    // The groom is in use while a changed capture converts: exit code, no stored verdict, done by the next run.
+    const auto touch = [&] { fs::last_write_time(captures / L"cards.hcap", fs::file_time_type::clock::now() + std::chrono::seconds(++folder)); };
+    touch();
+    HANDLE h = CreateFileW(hgrm.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    CHECK(convert_with(exe, captures, out, rep) == kExitIo && text(state).find("reject") == std::string::npos);
+    CHECK(text(rep / "preparation.json").find("\"state\": \"waiting\"") != std::string::npos);
+    CloseHandle(h);
+    CHECK(convert_with(exe, captures, out, rep) == 0 && text(state).find("\"verdict\": \"pass\"") != std::string::npos);
+    // A capture in use is the same.
+    touch();
+    h = CreateFileW((captures / L"cards.hcap").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    CHECK(convert_with(exe, captures, out, rep) == kExitIo);
+    CloseHandle(h);
+    CHECK(convert_with(exe, captures, out, rep) == 0);
+    // States of older versions, with the current key: a stored I/O failure is retried, a real reject stays.
+    const std::string line = text(state), head = line.substr(0, line.find('\t', line.find('\t') + 1) + 1);
+    for (const char* why : {"cannot replace C:\\\\x\\\\a.hgrm", "cards: unreadable", "no strands"}) {
+      fs::remove(hgrm);
+      std::ofstream(state, std::ios::binary) << head << "{\"name\": \"cards\", \"verdict\": \"reject\", \"reasons\": [\"" << why
+                                             << "\"], \"tile_grid\": [8, 1]}\n";
+      CHECK(convert_with(exe, captures, out, rep) == 0);
+      CHECK(fs::exists(hgrm) == (std::string(why) != "no strands"));
+    }
+  }
+  CHECK(io_failure("Shared.pak: truncated read") && io_failure("mask: a.dds: Textures.pak: cannot open part 1"));
+  CHECK(!io_failure("silhouette IoU 0.50") && !io_failure("mask texture not found (a.dds)") && !io_failure("strand longer than 65535 points"));
+  fs::remove_all(dir);
+}
+
+int wmain(int argc, wchar_t** argv) {
+  CHECK(argc >= 3);
   const std::filesystem::path dir = argv[1];
   Input in;
   std::string error;
-  CHECK(read_hcap((dir / "cards.hcap").string(), in, &error));
+  CHECK(read_hcap(utf8_of(dir / "cards.hcap"), in, &error));
   const std::string ref = text(dir / "cards.json");
   int grid[2];
   double fit = 0;
@@ -65,7 +138,7 @@ int main(int argc, char** argv) {
   const std::string want = text(dir / name);
   CHECK(!want.empty());
   const std::filesystem::path out = std::filesystem::temp_directory_path() / ("hairconv_test_" + std::string(name));
-  CHECK(write_v3(out.string(), in.mesh, g, &error) > 0);
+  CHECK(write_v3(utf8_of(out), in.mesh, g, &error) > 0);
   const std::string got = text(out);
   std::filesystem::remove(out);
   hg::Asset ha, hb;
@@ -86,6 +159,7 @@ int main(int argc, char** argv) {
     }
     for (uint32_t i = 0; i < la.segments; ++i) CHECK(la.segment[i] == lb.segment[i]);
   }
+  runs(dir, argv[2], name);
   std::printf("hairconv: fixture matches the Python reference (%u strands, grid %dx%d)\n", g.strands(), grid[0], grid[1]);
   return 0;
 }

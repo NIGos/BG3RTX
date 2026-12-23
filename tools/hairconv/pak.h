@@ -57,11 +57,14 @@ class Set {
   const std::vector<Package>& packages() const { return packages_; }
   // Every indexed name, sorted (byte order: the Python reader's sorted() on these ASCII paths).
   const std::vector<std::string>& names() const { return names_; }
+  // Packages of the folder that are not usable (an old or foreign .pak, a half download): file name and reason.
+  const std::vector<std::string>& skipped() const { return skipped_; }
   std::string fingerprint() const;   // package names, sizes and write times
 
  private:
   bool (*keep_)(const std::string&) = nullptr;
   std::vector<Package> packages_;
+  std::vector<std::string> skipped_;
   std::vector<std::string> names_;
   std::vector<Entry> entries_;       // parallel to names_
 };

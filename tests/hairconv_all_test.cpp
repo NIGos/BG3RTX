@@ -245,7 +245,7 @@ static Bytes synthetic_gr2() {
 }
 
 int main() {
-  const fs::path dir = fs::temp_directory_path() / ("hairconv_all_test_" + std::to_string(std::rand()));
+  const fs::path dir = fs::temp_directory_path() / (L"hairconv_all_test_\u00e9_\u0416_" + std::to_wstring(GetCurrentProcessId()));
   fs::remove_all(dir);
   fs::create_directories(dir / "Data");
   // ---- LZ4 round trips
@@ -295,10 +295,17 @@ int main() {
             0);
   write_pak(dir / "Data" / "Patch1_Hotfix2.pak", {{dds, mask, 2}}, 0);
   write_pak(dir / "Data" / "Shared_1.pak", {}, 0);   // a numbered part file: never opened as a package
+  // Packages this reader cannot use (junk, an old version, a cut file list) are skipped, not fatal.
+  std::ofstream(dir / "Data" / "Junk.pak", std::ios::binary) << "not a package, but long enough to hold a whole header";
+  write_pak(dir / "Data" / "OldMod.pak", {{"Public/Old/a.lsf", Bytes(4, 1), 0}}, 0);
+  { std::fstream f(dir / "Data" / "OldMod.pak", std::ios::binary | std::ios::in | std::ios::out); f.seekp(4); f.put(15); }
+  write_pak(dir / "Data" / "HalfDownload.pak", {{"Public/Half/a.lsf", Bytes(64, 1), 0}}, 0);
+  fs::resize_file(dir / "Data" / "HalfDownload.pak", 100);
   pak::Set ps;
   std::string e;
   CHECK(ps.open((dir / "Data").wstring(), &e));
-  CHECK(ps.packages().size() == 2 && ps.packages().back().file == "Patch1_Hotfix2.pak");   // patches load last
+  CHECK(ps.skipped().size() == 3);
+  CHECK(ps.packages().size() == 3 && ps.packages().back().file == "Patch1_Hotfix2.pak");   // patches load last
   Bytes got;
   CHECK(ps.read(dds, got, &e) && got == mask);                                           // the patch's copy wins
   CHECK(ps.read(gr2, got, &e) && got == gr2_bytes);
@@ -308,6 +315,13 @@ int main() {
   pak::Resource r;
   CHECK(ps.read("Public/Test/Content/Assets/Characters/[PAK]_Hair/_merged.lsf", got, &e) && pak::parse_lsf(got.data(), got.size(), r, &e));
   CHECK(r.roots.size() == 3 && r.nodes[2].str("ObjectID") == "vis-1.HAIR_Test_Mesh.0" && r.nodes[3].get("LOD")->num == 2);
+  {   // a bucket count the section cannot hold: refused before anything is allocated for it
+    Bytes b = lsf(content, false);
+    const size_t at = b.size();
+    (void)at;
+    set32(b, 64, 0x7FFFFFFF);
+    CHECK(!pak::parse_lsf(b.data(), b.size(), r, &e) && e.find("LSF names") != std::string::npos);
+  }
   // ---- catalogue: one LOD0 CHAR_Hair row (the LOD2 object is skipped), its mask, category from the templates
   std::vector<catalogue::Style> styles;
   CHECK(catalogue::styles(ps, styles, nullptr, &e));
@@ -315,7 +329,7 @@ int main() {
         styles[0].lod == 0 && styles[0].visual == "vis-1");
   catalogue::classify(ps, styles, nullptr);
   CHECK(styles[0].category == "companion" && styles[0].tier == 1);   // S_Player_ template through its character visual
-  const std::string cat = (dir / "cat.tsv").string();
+  const std::string cat = utf8_of(dir / "cat.tsv");
   CHECK(catalogue::save(cat, ps.fingerprint(), styles));
   std::vector<catalogue::Style> again;
   CHECK(catalogue::load(cat, ps.fingerprint(), again) && again.size() == 1 && again[0].name == styles[0].name && again[0].tier == 1);
@@ -338,24 +352,24 @@ int main() {
   bad[0] ^= 1;
   CHECK(!none.read(bad.data(), bad.size(), f, &e));
   // ---- --all without granny2.dll: unavailable, exit 3, status names granny2.dll; a DLL that is not Granny likewise
-  const std::string game = (dir / "Data").string(), out = (dir / "out").string(), rep = (dir / "rep").string();
+  const std::string game = utf8_of(dir / "Data"), out = utf8_of(dir / "out"), rep = utf8_of(dir / "rep");
   {
     const char* argv[] = {"--all", "--game", game.c_str(), "--out", out.c_str(), "--report-dir", rep.c_str()};
     CHECK(run_all(7, const_cast<char**>(argv)) == 3);
-    const std::string s = read_text(fs::path(rep) / "preparation.json");
+    const std::string s = read_text(dir / "rep" / "preparation.json");
     CHECK(s.find("\"state\": \"unavailable\"") != std::string::npos && s.find("granny2.dll") != std::string::npos &&
           s.find("\"source\": \"game\"") != std::string::npos);
-    CHECK(!fs::exists(out));   // nothing converted
+    CHECK(!fs::exists(dir / "out"));   // nothing converted
   }
   {
     char sys[260] = {};
     GetSystemDirectoryA(sys, sizeof sys);
     const std::string not_granny = (fs::path(sys) / "version.dll").string();   // a real DLL without Granny's entry points
-    const std::string missing = (dir / "nope" / "granny2.dll").string();
+    const std::string missing = utf8_of(dir / "nope" / "granny2.dll");
     for (const std::string& dll : {not_granny, missing}) {
       const char* argv[] = {"--all", "--game", game.c_str(), "--granny", dll.c_str(), "--out", out.c_str(), "--report-dir", rep.c_str()};
       CHECK(run_all(9, const_cast<char**>(argv)) == 3);
-      const std::string s = read_text(fs::path(rep) / "preparation.json");
+      const std::string s = read_text(dir / "rep" / "preparation.json");
       CHECK(s.find("\"state\": \"unavailable\"") != std::string::npos && s.find("granny2.dll") != std::string::npos);
     }
   }

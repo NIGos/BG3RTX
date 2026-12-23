@@ -27,7 +27,7 @@ namespace hairconv {
 namespace {
 bool read_all(const std::string& path, std::vector<uint8_t>& out) {
   FILE* f = nullptr;
-  if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) return false;
+  if (_wfopen_s(&f, path_of(path).c_str(), L"rb") != 0 || !f) return false;
   _fseeki64(f, 0, SEEK_END);
   const long long n = _ftelli64(f);
   _fseeki64(f, 0, SEEK_SET);
@@ -38,6 +38,22 @@ bool read_all(const std::string& path, std::vector<uint8_t>& out) {
 }
 template <class T> T rd(const uint8_t* p) { T v; std::memcpy(&v, p, sizeof v); return v; }
 }  // namespace
+
+std::filesystem::path path_of(const std::string& utf8) {
+  if (utf8.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), w.data(), n);
+  return w;
+}
+std::string utf8_of(const std::filesystem::path& p) {
+  const std::wstring w = p.wstring();
+  if (w.empty()) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+  std::string s(size_t(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+  return s;
+}
 
 bool read_hcap(const std::string& path, Input& in, std::string* error) {
   std::vector<uint8_t> raw;
@@ -281,11 +297,11 @@ int write_v3(const std::string& path, const Mesh& m, const Groom& g0, std::strin
   }
   const std::string tmp = path + "." + std::to_string(GetCurrentProcessId()) + "." + std::to_string(GetCurrentThreadId()) + ".tmp";
   FILE* f = nullptr;
-  if (fopen_s(&f, tmp.c_str(), "wb") != 0 || !f) return fail("cannot write " + tmp);
-  const bool written = fwrite(out.data(), 1, out.size(), f) == out.size();
-  fclose(f);
-  if (!written || !MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-    DeleteFileA(tmp.c_str());
+  if (_wfopen_s(&f, path_of(tmp).c_str(), L"wb") != 0 || !f) return fail("cannot write " + tmp);
+  bool written = fwrite(out.data(), 1, out.size(), f) == out.size();
+  written = fclose(f) == 0 && written;   // a full disk can show up only when the last buffer is flushed
+  if (!written || !MoveFileExW(path_of(tmp).c_str(), path_of(path).c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    DeleteFileW(path_of(tmp).c_str());
     return fail("cannot replace " + path);
   }
   return bits;

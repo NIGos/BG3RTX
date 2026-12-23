@@ -1,6 +1,7 @@
 // Hair catalogue from the packages (catalogue.h): mesh_materials.collect + batch.styles, reach.references +
 // reach.category, prepare.tier / order.
 #include "catalogue.h"
+#include "pipeline.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -331,7 +332,7 @@ std::vector<std::string> split_tabs(const std::string& line) {
 bool load(const std::string& file, const std::string& fingerprint, std::vector<Style>& out) {
   out.clear();
   FILE* f = nullptr;
-  if (fopen_s(&f, file.c_str(), "rb") != 0 || !f) return false;
+  if (_wfopen_s(&f, path_of(file).c_str(), L"rb") != 0 || !f) return false;
   std::string text;
   char buf[65536];
   size_t n;
@@ -359,12 +360,7 @@ bool save(const std::string& file, const std::string& fingerprint, const std::ve
   for (const Style& s : styles)
     text += s.name + "\t" + s.gr2 + "\t" + s.mesh + "\t" + std::to_string(s.lod) + "\t" + s.mask + "\t" + s.visual + "\t" + s.category +
             "\t" + std::to_string(s.tier) + "\n";
-  const std::string tmp = file + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
-  FILE* f = nullptr;
-  if (fopen_s(&f, tmp.c_str(), "wb") != 0 || !f) return false;
-  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-  fclose(f);
-  return ok && MoveFileExA(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+  return write_text(path_of(file), text);
 }
 
 }  // namespace hairconv::catalogue

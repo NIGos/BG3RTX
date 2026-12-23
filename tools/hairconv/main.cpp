@@ -43,7 +43,7 @@ using Clock = std::chrono::steady_clock;
 double secs(Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); }
 
 Rec process_file(const std::string& path, const Options& o) {
-  const std::string name = fs::path(path).stem().string();
+  const std::string name = utf8_of(path_of(path).stem());
   const auto t0 = Clock::now();
   Input in;
   std::string error;
@@ -53,7 +53,8 @@ Rec process_file(const std::string& path, const Options& o) {
 }
 }  // namespace
 
-int main(int argc, char** argv) {
+// argv: UTF-8 (wmain below).
+static int run(int argc, char** argv) {
   for (int i = 1; i < argc; ++i)
     if (!std::strcmp(argv[i], "--all") || !std::strcmp(argv[i], "--dump-gr2")) return run_all(argc - 1, argv + 1);
   std::vector<std::string> inputs;
@@ -84,24 +85,25 @@ int main(int argc, char** argv) {
   std::vector<In> files;
   auto add = [&](const fs::path& p) {
     std::error_code ec;
-    In f{p.string(), "", fs::last_write_time(p, ec), uint64_t(fs::file_size(p, ec))};
+    In f{utf8_of(p), "", fs::last_write_time(p, ec), uint64_t(fs::file_size(p, ec))};
     f.key = std::string(kVersion) + "|" + std::to_string(f.size) + "|" + std::to_string(f.time.time_since_epoch().count()) +
             (full ? "|full" : "|cheap");
     files.push_back(f);
   };
   for (const std::string& s : inputs) {
     std::error_code ec;
-    if (fs::is_directory(s, ec)) {
-      for (auto& e : fs::directory_iterator(s, ec))
+    if (fs::is_directory(path_of(s), ec)) {
+      for (auto& e : fs::directory_iterator(path_of(s), ec))
         if (e.path().extension() == ".hcap") add(e.path());
-    } else add(s);
+    } else add(path_of(s));
   }
   std::stable_sort(files.begin(), files.end(), [](const In& a, const In& b) { return a.time < b.time; });
   // Incremental: state.json maps name -> key and the record.
   std::map<std::string, std::pair<std::string, std::string>> state;   // name -> (key, record json)
-  const fs::path state_path = report_dir.empty() ? fs::path() : fs::path(report_dir) / "state.json";
+  const fs::path state_path = report_dir.empty() ? fs::path() : path_of(report_dir) / "state.json";
   if (!report_dir.empty()) {
-    fs::create_directories(report_dir);
+    std::error_code ec;
+    fs::create_directories(path_of(report_dir), ec);
     const std::string text = read_text(state_path);
     // One "name\tkey\trecord" line per style (a flat, append-friendly layout).
     size_t at = 0;
@@ -113,14 +115,20 @@ int main(int argc, char** argv) {
       if (b != std::string::npos) state[line.substr(0, a)] = {line.substr(a + 1, b - a - 1), line.substr(b + 1)};
     }
   }
+  auto passed = [](const std::string& rec) { return rec.find("\"verdict\": \"pass\"") != std::string::npos; };
+  std::atomic<int> next{0}, done{0}, ready{0};   // ready: of the files given now, not every style the state knows
+  int io_failed = 0, write_failed = 0;           // write_failed: in a row
   std::vector<In> todo;
   for (const In& f : files) {
-    const auto it = state.find(fs::path(f.path).stem().string());
-    if (it == state.end() || it->second.first != f.key) todo.push_back(f);
+    const auto it = state.find(utf8_of(path_of(f.path).stem()));
+    if (it != state.end() && it->second.first == f.key && !stale(it->second.second, out_dir)) {
+      ready += passed(it->second.second);
+      continue;
+    }
+    if (it != state.end()) state.erase(it);
+    todo.push_back(f);
   }
   std::mutex mu;
-  std::atomic<int> next{0}, done{0}, ready{0};
-  for (auto& [n, v] : state) ready += v.second.find("\"verdict\": \"pass\"") != std::string::npos;
   const auto start = Clock::now();
   auto last = start;
   std::vector<std::string> records;
@@ -131,9 +139,9 @@ int main(int argc, char** argv) {
     write_text(state_path, text);
     uint64_t bytes = 0;
     std::error_code ec;
-    for (auto& e : fs::directory_iterator(out_dir, ec))
+    for (auto& e : fs::directory_iterator(path_of(out_dir), ec))
       if (e.path().extension() == ".hgrm") bytes += e.file_size(ec);
-    const int left = int(todo.size()) - done.load();
+    const int left = int(todo.size()) - done.load() + io_failed;
     const double rate = done ? double(done) / std::max(1e-3, secs(start)) : 0;
     const double eta = rate > 0 ? left / rate : 0;
     const int needed = int(files.size());
@@ -148,7 +156,7 @@ int main(int argc, char** argv) {
                     std::to_string(bytes) + ", \"eta_s\": " + std::to_string(int(eta)) + ", \"state\": \"" +
                     (running && left ? "running" : left ? "waiting" : "done") + "\", \"line\": \"" + line +
                     "\", \"detail\": \"" + detail + "\", \"pid\": " + std::to_string(GetCurrentProcessId()) + "}";
-    write_text(fs::path(report_dir) / "preparation.json", j);
+    write_text(path_of(report_dir) / "preparation.json", j);
   };
   printf("[hairconv] %zu styles (%zu unchanged), %d jobs x %d threads, %s check, out %s\n", todo.size(),
          files.size() - todo.size(), jobs, threads, full ? "full" : "cheap", out_dir.c_str());
@@ -158,12 +166,24 @@ int main(int argc, char** argv) {
   for (int w = 0; w < std::min<int>(jobs, int(todo.size())); ++w)
     pool.emplace_back([&] {
       for (int i = next++; i < int(todo.size()); i = next++) {
-        Rec r = process_file(todo[i].path, Options{out_dir, threads, full, accept_review});
+        Rec r;
+        try {
+          r = process_file(todo[i].path, Options{out_dir, threads, full, accept_review});
+        } catch (const std::bad_alloc&) {
+          r = reject(utf8_of(path_of(todo[i].path).stem()), "out of memory");
+        }
         std::lock_guard<std::mutex> lock(mu);
-        const auto old = state.find(r.name);
-        if (old != state.end() && old->second.second.find("\"verdict\": \"pass\"") != std::string::npos) --ready;
-        state[r.name] = {todo[i].key, r.json};
-        ready += r.verdict == "pass";
+        const std::string why = r.reasons.empty() ? std::string() : r.reasons.back();
+        const bool io = r.verdict == "reject" && io_failure(why);
+        if (io) {
+          ++io_failed;
+          printf("[hairconv] %s: %s\n", r.name.c_str(), why.c_str());
+        } else {
+          state[r.name] = {todo[i].key, r.json};
+          ready += r.verdict == "pass";
+        }
+        write_failed = io && write_failure(why) ? write_failed + 1 : 0;
+        if (write_failed >= kMaxWriteFailures) next = int(todo.size());
         records.push_back(r.json);
         ++done;
         if (secs(last) >= 30 || done == int(todo.size())) {
@@ -181,8 +201,21 @@ int main(int argc, char** argv) {
   if (!json_path.empty()) {
     std::string j = "[\n";
     for (size_t i = 0; i < records.size(); ++i) j += (i ? ",\n" : "") + records[i];
-    write_text(json_path, j + "\n]\n");
+    write_text(path_of(json_path), j + "\n]\n");
   }
   printf("[hairconv] complete in %.1fs: %d styles converted\n", secs(start), done.load());
+  if (io_failed) {   // the launcher shows the last line of a failed run
+    printf("%s\n", io_message(size_t(io_failed), write_failed > 0).c_str());
+    return kExitIo;
+  }
   return 0;
+}
+
+int wmain(int argc, wchar_t** argv) {
+  std::vector<std::string> args;
+  for (int i = 0; i < argc; ++i) args.push_back(utf8_of(argv[i]));
+  std::vector<char*> ptrs;
+  for (std::string& a : args) ptrs.push_back(a.data());
+  ptrs.push_back(nullptr);
+  return run(argc, ptrs.data());
 }
