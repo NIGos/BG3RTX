@@ -255,6 +255,14 @@ static bool ab_overridden(const char* key) {
   return false;
 }
 
+// GetAsyncKeyState reads the keyboard of the whole desktop: a shortcut counts only while a window of the game has the
+// focus. The layer's own import is never patched by background.cpp, so the answer is the real one.
+static bool game_has_focus() {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  return pid == GetCurrentProcessId();
+}
+
 static bool ab_poll_hotkey() {
   // Different Vulkan queues may present concurrently. Consume each key edge and
   // update its timing state as one operation, independently of the config lock.
@@ -293,11 +301,12 @@ static bool ab_poll_hotkey() {
         "entirely after the A/B change (global ray tracing %s)", double(now.QuadPart - toggle_t.QuadPart) * 1000.0 / double(freq.QuadPart),
         (unsigned long long)toggle_frame, (unsigned long long)frame_index(), g_ab_off.load() ? "OFF" : "ON");
   }
-  const bool modifiers = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+  const bool focused = game_has_focus();
+  const bool modifiers = focused && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
   hotkeys::Key bindings[hotkeys::kCount]; bool nr_started, hair_file;
   { std::lock_guard<std::mutex> lock(g_cfg_mu); for(int i=0;i<hotkeys::kCount;++i)bindings[i]=g_shortcuts[i]; nr_started=g_nr_startup; hair_file=hair_file_on(); }
   const unsigned mods=((GetAsyncKeyState(VK_CONTROL)&0x8000)?1:0)|((GetAsyncKeyState(VK_SHIFT)&0x8000)?2:0)|((GetAsyncKeyState(VK_MENU)&0x8000)?4:0);
-  auto down=[&](hotkeys::Key k){return k.valid && k.key && mods==k.mods && (GetAsyncKeyState(k.key)&0x8000);};
+  auto down=[&](hotkeys::Key k){return focused && k.valid && k.key && mods==k.mods && (GetAsyncKeyState(k.key)&0x8000);};
   const bool master_down = down(bindings[0]);
   const bool nr_down=down(bindings[1]);
   if(nr_down && !was_nr_down && nr_started && cfg_int("ab_hotkey",1)) {
