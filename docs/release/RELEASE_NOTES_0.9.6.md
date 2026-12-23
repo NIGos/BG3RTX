@@ -56,6 +56,8 @@ another card or scene. Sources for every number: [RELEASE_EVIDENCE_0.9.6.md](REL
   Ultra; they speed up foliage) were silently off whenever Low-latency scene was on. 0.9.5-beta was not affected.
   Measured at Water Queen's House: about 0.33 ms less indirect lighting on Ultra, about 0.3 to 0.4 ms more on High,
   same image. They stay on in both presets.
+  Correction (0.9.7): this was measured on the developer's PC. In the downloads they are not active; see
+  [RELEASE_NOTES_0.9.7.md](RELEASE_NOTES_0.9.7.md#correction-opacity-micromaps-are-not-active).
 - **Water reflection flicker fixed.** With Low-latency scene on, water reflections and shadows could switch off for
   one frame (in 7 to 24% of the 60-frame test periods at Water Queen's House). After the fix, 28 of 29 test periods
   had no such frame.

@@ -3,15 +3,15 @@
     py -3 -m unittest tests.material_families_test
 
 Synthetic shaders cover each class; the real-data cases (the audited pairs of PLAN_M4 "next
-families") read the dumped GLSL in the main checkout's captures/alpha_cache and are skipped
-where it is missing (game data is not committed).
+families") read the GLSL of the main checkout's shader dumps (cli.Sources) and are skipped where
+those are missing (game data is not committed).
 """
 import os
 import unittest
 from collections import Counter
-from pathlib import Path
 
 from tools.material_families import glsl
+from tools.material_families.cli import Sources
 
 HEAD = """#version 450
 layout(set = {s0}, binding = {b0}, std140) uniform _{u}_{v}
@@ -94,22 +94,17 @@ class Classifier(unittest.TestCase):
         self.assertEqual(v.cls, "NEW")
 
 
-def _main_checkout() -> Path:
-    root = Path(__file__).resolve().parents[1]
-    return root.parents[2] if root.parent.name == "worktrees" else root
-
-
-CACHE = _main_checkout() / "captures" / "alpha_cache"
+GLSL = Sources().glsl   # captures/alpha_cache, else spirv-cross of the main checkout's captures/shaders
 KNOWN = ["8995da1e4060f53b", "14678345c10aefbc", "3da860bebbe9133b", "3df678c09f13ea60"]
 
 
-@unittest.skipUnless(all((CACHE / f"{h}.glsl").exists() for h in KNOWN), "no dumped GLSL in captures/alpha_cache")
+@unittest.skipUnless(all(GLSL(h) for h in KNOWN), "no shader dumps in captures/shaders, or no spirv-cross")
 class AuditedPairs(unittest.TestCase):
     """The audit of PLAN_M4 'next families', reproduced mechanically."""
 
     @classmethod
     def setUpClass(cls):
-        cls.src = {h: (CACHE / f"{h}.glsl").read_text(encoding="utf-8", errors="ignore") for h in KNOWN}
+        cls.src = {h: GLSL(h) for h in KNOWN}
         cls.rec = {h: cls.src[h] for h in KNOWN[:2]}
 
     def test_8995_supported(self):
@@ -136,14 +131,14 @@ class AuditedPairs(unittest.TestCase):
 WIND_RGB = ["14678345c10aefbc", "838318119b2f43d8", "923131c7039f33da"]
 
 
-@unittest.skipUnless(all((CACHE / f"{h}.glsl").exists() for h in WIND_RGB), "no dumped GLSL in captures/alpha_cache")
+@unittest.skipUnless(all(GLSL(h) for h in WIND_RGB), "no shader dumps in captures/shaders, or no spirv-cross")
 class WindRgbTranslucency(unittest.TestCase):
     """native_vt_surface.h recipe 83831811 (rt_hit_material_wind_rgb): the classifier's differing statements
     against 14678345 are exactly the terms the recipe row accounts for."""
 
     @classmethod
     def setUpClass(cls):
-        cls.src = {h: (CACHE / f"{h}.glsl").read_text(encoding="utf-8", errors="ignore") for h in WIND_RGB}
+        cls.src = {h: GLSL(h) for h in WIND_RGB}
         cls.forms = {h: glsl.Forms.of(t) for h, t in cls.src.items()}
 
     def _only(self, a, b):
@@ -187,7 +182,7 @@ class WindRgbTranslucency(unittest.TestCase):
 BASE_MASK = ["14678345c10aefbc", "a5f44c487527d272"]
 
 
-@unittest.skipUnless(all((CACHE / f"{h}.glsl").exists() for h in BASE_MASK), "no dumped GLSL in captures/alpha_cache")
+@unittest.skipUnless(all(GLSL(h) for h in BASE_MASK), "no shader dumps in captures/shaders, or no spirv-cross")
 class BaseMask(unittest.TestCase):
     """native_vt_surface.h recipe a5f44c48 (Base_MSK_VT, LayoutMask, rt_hit_material_mask): against 14678345 only
     RT1 (out1) differs (the colour-mask tint of the albedo layer, native_vt_fields.h nv_mask_albedo) and RT2.y reads
@@ -195,7 +190,7 @@ class BaseMask(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.src = {h: (CACHE / f"{h}.glsl").read_text(encoding="utf-8", errors="ignore") for h in BASE_MASK}
+        cls.src = {h: GLSL(h) for h in BASE_MASK}
         cls.forms = {h: glsl.Forms.of(t) for h, t in cls.src.items()}
 
     def _only(self, kind):

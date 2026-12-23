@@ -712,7 +712,7 @@
           "gi: GPU cost [0-9.]+ ms/frame",
           "\\[omm\\] requesting EXT micromap \\+ synchronization2",
           "\\[omm\\] EXT backend available max_four_state_level=\\d+",
-          "\\[vt alpha\\].*"
+          "\\[vt alpha\\] [1-9][0-9]* masks loaded from .*vt_alpha \\([0-9.]+ MB BC4\\)"
         ],
         "expect_every": [
           {
@@ -994,7 +994,7 @@
             "\\[water\\] compose stability \\(\\d+ frames\\): frames with a water pass \\d+, composed \\d+, uncomposed \\d+ \\(on/off flips \\d+\\)",
             "\\[mem\\] ours \\(window\\): .*\\(within budget\\); guard (normal|LOW)",
             "gi: GPU cost [0-9.]+ ms/frame",
-            "\\[vt alpha\\].*"
+            "\\[vt alpha\\] [1-9][0-9]* masks loaded from .*vt_alpha \\([0-9.]+ MB BC4\\)"
           ],
           "wait_log_timeout": 10
         },
@@ -1553,7 +1553,7 @@
         "\\[water\\] compose stability \\(\\d+ frames\\): frames with a water pass \\d+, composed \\d+, uncomposed \\d+ \\(on/off flips \\d+\\)",
         "\\[mem\\] ours \\(window\\): .*\\(within budget\\); guard (normal|LOW)",
         "gi: GPU cost [0-9.]+ ms/frame",
-        "\\[vt alpha\\].*"
+        "\\[vt alpha\\] [1-9][0-9]* masks loaded from .*vt_alpha \\([0-9.]+ MB BC4\\)"
       ],
       "wait_log_timeout": 10
     },

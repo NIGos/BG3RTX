@@ -97,14 +97,14 @@ intentionally disabled. Water levels include the lower levels.
 |---|---|
 | Low | Sun shadows and Indirect lighting: Visible surfaces; DLSS Ray Reconstruction, Ray-tracing detail, Local light shadows, Reflections, Water lighting, Off-screen bounce light and Hair shadows: Off |
 | Medium | DLSS Ray Reconstruction: On; Ray-tracing detail: Solid surfaces; Sun shadows and Indirect lighting: Ray-traced; Local light shadows: Fast; Reflections: Glossy |
-| High | DLSS Ray Reconstruction: On; Ray-tracing detail: Include foliage; Sun shadows and Indirect lighting: Ray-traced; Local light shadows: Full; Reflections: Standard; Low-latency scene and RTX Hair motion stability: On; automatic opacity micromaps and cutout masks |
-| Ultra | DLSS Ray Reconstruction: On; Ray-tracing detail: Include foliage; Sun shadows: Include hidden roofs; Indirect lighting: Ray-traced high (two rays); Local light shadows: Full, with faster light sampling in busy interiors; Interior light shadows: On; Reflections: Rough; Water lighting: Include refraction; Off-screen bounce light: Far (6 m); Hair shadows and Depth of field and bloom smoothing: On; Rendered frame limit: 58 fps; Low-latency scene and RTX Hair motion stability: On; automatic opacity micromaps and cutout masks |
+| High | DLSS Ray Reconstruction: On; Ray-tracing detail: Include foliage; Sun shadows and Indirect lighting: Ray-traced; Local light shadows: Full; Reflections: Standard; Low-latency scene and RTX Hair motion stability: On |
+| Ultra | DLSS Ray Reconstruction: On; Ray-tracing detail: Include foliage; Sun shadows: Include hidden roofs; Indirect lighting: Ray-traced high (two rays); Local light shadows: Full, with faster light sampling in busy interiors; Interior light shadows: On; Reflections: Rough; Water lighting: Include refraction; Off-screen bounce light: Far (6 m); Hair shadows and Depth of field and bloom smoothing: On; Rendered frame limit: 58 fps; Low-latency scene and RTX Hair motion stability: On |
 
 All presets trace at full resolution. Reflex is On and supported Frame Generation defaults to 2x.
 The rendered frame limit is Off except for Ultra's 58 fps. A limit is a ceiling, not a performance promise.
-Opacity micromaps and offline cutout masks apply automatically only with High and Ultra and
-Ray-tracing detail set to Include foliage. Hardware and the locally prepared masks must support
-them; otherwise the standard path is used. Water camera correction follows Water lighting, and the
+Opacity micromaps, a speed-up of foliage shadows in High and Ultra, need cutout masks made from game textures.
+The download does not include them, so foliage, grates and chains use the standard path: they still cast
+ray-traced shadows, without the speed-up. Water camera correction follows Water lighting, and the
 far indirect-light roof fix is always on. Video memory for ray tracing is sized by what the scene needs and
 shrinks again when the need falls (always on). These automatic paths have no controls.
 RTX Hair is Off in every preset; RTX Hair detail at distance is Full in every preset. RTX Hair motion

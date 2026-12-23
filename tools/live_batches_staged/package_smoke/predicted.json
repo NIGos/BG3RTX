@@ -1,0 +1,9 @@
+{
+  "status": "STAGED, not queued, not authorized",
+  "job": "pk-s8-ultra",
+  "launches": 1,
+  "max_minutes": 8,
+  "observable": "A player package runs RT, GI, local shadows, reflections, water, RR and 2x FG from its own files.",
+  "predicted": "assetdb from its own folder; no index in data/assetdb/vt_alpha, so 0 micro-maps; every other gate as rel1.",
+  "fails_when": "a file the layer needs is missing (a FAILED or unavailable line), or data comes from the repository."
+}

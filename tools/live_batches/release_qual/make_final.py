@@ -75,8 +75,8 @@ def energy_phase():
                 set='qa_exposure_hold=1,rt_stats=0,rt_primary_check=0,rt_debug=0')
 
 
-REBUILD_FLOOR_S = 13.6
-
+# A development run has the generated masks: 'no index ... masks off' must fail it (0.9.6 passed on that line).
+MASKS_LOADED = r'\[vt alpha\] [1-9][0-9]* masks loaded from .*vt_alpha \([0-9.]+ MB BC4\)'
 
 def readiness_timeouts(job, plan):
     """Startup 60 s; a phase that changes a pipeline key gets the preflight's readiness allowance (the learned
@@ -92,11 +92,10 @@ def readiness_timeouts(job, plan):
         if phase.get('wait_log'):
             phase['wait_log_timeout'] = 60 if i == 0 else pipeline_readiness.PIPELINE_TIMEOUT_S if rebuilds[-1] else 10
     # Only rebuild phases take the learned allowance: the startup keeps its 60 s (a startup median is not a cold build).
-    # A learned median of a warm rebuild (settings-reset: 1 s on 2026-11-21) must not undercut a cold one: floor at
-    # the slowest rebuild seen (GI sun raygen 12.6 s, 2026-11-21) plus the 1 s settling margin.
+    # readiness_budget.REBUILD_FLOOR_S keeps a warm median from undercutting a cold rebuild, here and at run time.
     for phase, rebuild, limit in zip(plan, rebuilds, flow.readiness_budget.timeouts(job, plan)):
         if rebuild:
-            phase['wait_log_timeout'] = max(limit, REBUILD_FLOOR_S)
+            phase['wait_log_timeout'] = max(limit, flow.readiness_budget.REBUILD_FLOOR_S)
 
 
 def watchdog(job, plan):
@@ -189,7 +188,7 @@ def main():
         # Preserve every historical receipt's gates; High also requires real
         # mask residency, not merely a preset value or startup capability line.
         if job is high:
-            job['expect'].append(r'\[vt alpha\].*')
+            job['expect'].append(MASKS_LOADED)
         flow.write(HERE / 'jobs' / (job['name']+'.json'), job)
         flow.write(HERE / 'plans' / (job['name']+'.json'), plan)
     # Size capture windows with the runner's current VALID corpus, rather than

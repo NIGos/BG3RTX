@@ -234,5 +234,16 @@ check("tlas_front: the front distance is recovered (about 4 tolerances)",
 clean = [view8(np.zeros((H, W), np.float32), np.zeros((H, W), np.int32)) for _ in range(3)]
 check("tlas_front: nothing in front passes", det.tlas_front(clean)[0]["alpha"]["pass"])
 
+# ---- verdict: what was not checked is said, and only a clean result exits 0 (hunt 3 T10)
+from scripts.qa import analyze as qa_an  # noqa: E402
+good = {"scene": "S1", "save": "a.lsv", "run_ok": True, "checks": [{"detector": "nan", "pass": True, "effect": "", "score": 0}],
+        "notes": ["sharc_reference: needs 2+ traces each (cache 1, reference 0)", "camera moved: x"]}
+said = qa_an.summarize(good)
+check("summary: a PASS names what was not evaluated", ": PASS" in said and "NOT EVALUATED: sharc_reference" in said and "camera moved" not in said, said)
+bad = dict(good, checks=[{"detector": "nan", "pass": False, "score": 1}])
+review = dict(good, checks=[{"detector": "nan", "pass": False, "gate": False, "score": 1}])
+check("verdict: only valid, complete scenes without a failed gate pass",
+      qa_an.passed([good, review]) and not any(qa_an.passed(x) for x in ([], [good, bad], [dict(good, run_ok=False)], [dict(good, invalid=["x"])])))
+
 print(f"\n{len(FAILS)} failure(s)" if FAILS else "\nall passed")
 sys.exit(1 if FAILS else 0)

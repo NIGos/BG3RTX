@@ -52,7 +52,10 @@ class Lz4(unittest.TestCase):
         self.assertEqual(compress.decompress(1, zlib.compress(data), len(data)), data)
         self.assertEqual(compress.decompress(0, data, len(data)), data)
         try:
-            from compression import zstd
+            try:
+                from compression import zstd   # Python 3.14+
+            except ImportError:
+                import zstandard as zstd   # the same fallback as compress.py
         except ImportError:
             self.skipTest("no zstd in this Python")
         self.assertEqual(compress.decompress(3, zstd.compress(data), len(data)), data)

@@ -1,41 +1,36 @@
-# Session handoff - 2026-11-21 (candidate tested by the user, docs updated)
+# Session handoff - 2026-12-23 (0.9.7-beta built, game updated, hunt round 3 running)
 
-Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: the user's decisions of 2026-11-21).
+Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: the user's decisions of 2026-11-21 and 2026-11-24).
 Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PRIMARY](RTX_HAIR_PRIMARY.md) 6g-6k,
-[SCENE_HANDOUT_DESIGN](SCENE_HANDOUT_DESIGN.md) section 8. ABI 31 (unchanged overnight).
-Main is b7532c90 plus the docs commit that follows it.
+[SCENE_HANDOUT_DESIGN](SCENE_HANDOUT_DESIGN.md) section 8. Main at the start of round 3: 4590dfd7, ABI 31.
 
 ## State
 
-- Nexus upload set (user action, same layout as 0.9.5): `.scratch/release/v0.9.6-beta/` with
-  `BG3RTX-0.9.6-beta-Portable.zip` (a8556bc3...), `BG3RTX-0.9.6-beta-Setup.zip` (f16817b8..., Setup.exe plus
-  "README - Setup.txt"), `SHA256SUMS.txt`, `nexus/` texts and images, `PUBLISH.md`. The GitHub repo is public (source).
-- Release candidate 0.9.6-beta, rebuilt from main b7532c90 (lean layer, 230 files; updated player docs; the smoke-tested release code plus the diagnostic emission pack writer, off, and the launcher UX pass):
-  - `dist/BG3RTX-0.9.6-beta.zip`: SHA-256 a8556bc33ec18c837c2f3fc36e3be68417589d96a8f37251411c3228728f7f3f
-  - `dist/BG3RTX-0.9.6-beta-symbols.zip` (private): 0b12b3bb63dc54b6d8ac31ced5810430e072d3cd8ca5d30bb97ce041eb9b684b
-  - `.scratch/setup-0.9.6-beta/BG3RTX-0.9.6-beta-Setup.exe` (unsigned): 84d8706c39b778dea4c450ba2143aac22add7c1799d23465cb002bacf9628b58
-  - `VERSION.txt` says commit b7532c90. Release folder ready to publish: `.scratch/release/v0.9.6-beta/` (see its PUBLISH.md). `.scratch/setup-0.9.6-beta/SHA256SUMS.txt` lists these three hashes.
-  - verify_rc: 11 PASS, Setup SKIPPED (the user's own install is present). The user installed the 9ae2ede3 Setup.exe
-    over hairtest18 on 2026-11-21 and found everything fine: Setup install tested by the user.
-  - Previous candidates in `.scratch/old_rc_122493b1/`, `.scratch/old_rc_3ed4ec08/` and `.scratch/old_rc_08cb1e99/`; older in `.scratch/old_rc_745a1fff/`.
-  - The user tested this candidate on 2026-11-21: everything OK.
-  - claude/docs-nexus changes the shipped `README.md` (source link, Nexus-only downloads) after this build:
-    repackage and rerun verify_rc before publishing so the archive carries it.
-  - Nothing is published, tagged or uploaded. Publishing is the user's action.
-- Installed app: 0.9.6-hairtest18 (commit 1c09e039), unchanged; it lacks the 2026-11-20 and 2026-11-21 changes.
-- Lives: allowed overnight by the user's /goal only. A new session must ask again; after a go, tell the user and wait
-  for their ok right before launching the runner. Nothing is queued. No merge is in progress.
-- `test-main` is at 41a5e7f8 (merge-green resets it).
+- **0.9.6-beta** is published on Nexus (built from b7532c90) and is the build installed on this PC.
+- **0.9.7-beta** is built from 3dc3ed67 (2026-11-24): level recognised from the game's lights (`assetdb_level_vote`,
+  Medium, High, Ultra), Play on a fresh install saves the preset, two restart notices, tracker and level fixes.
+  verify_rc 11 PASS, Setup SKIPPED (another install present). Hashes: RC_CHECK "Candidate". Upload set (Nexus only, no
+  GitHub release): `.scratch/release/v0.9.7-beta/` with `PUBLISH.md`. **Publication by the user is not confirmed: ask.**
+- **Player texts corrected on claude/h3-tooling:** cutout masks and with them opacity micromaps never work in a download
+  (the masks derive from game textures and are not shipped). The built 0.9.7 archives and the `nexus/` folder of the upload
+  set still carry the old README.md, USER_SETTINGS.md, changelog and sticky post: repackage before publishing, or, if it
+  is already published, correct the Nexus texts and let the next version carry the files.
+- **Game update 2026-12-10 (Hotfix 11):** shaders unchanged, the executable changed. **No live run since.** The next live
+  is first a check that hooks, level vote and Frame Generation still work on the new executable.
+- Hunt round 3 (whole-code review) is running: reports `.scratch/coord/hunt3_*.md`, fixes on `claude/h3-*` branches
+  (dlss, gi, hair, infra, lights, product, scene, tooling), to be merged by the coordinator. None is live-tested.
+- Lives: every earlier go has expired. Ask again; after a go, tell the user and wait for their ok right before launching
+  the runner. Nothing is queued. Staged jobs and their state: `tools/live_batches_staged/README.md`.
 
-## Release blockers
+## Release smoke
 
-1. None left from tests: the final release smoke passes with the release profile of 2026-11-21 (Dialogue1 15/15,
-   S8 Ultra + High 29/29 window gates; valid runs final-s8-ultra-high 062059 and final-stock-hair-dialogue1 062427 with the post-analysis).
-2. Done: the user confirmed the overnight changes, kept OMM on in High and `gi_far_roof_emission` off (2026-11-21).
-3. The installer has never been executed on this PC: install it once over hairtest18, or ship the ZIP only.
-4. Repackage with the updated player docs (claude/docs-096), rerun verify_rc.
+- `release_final` last passed on 2026-11-24: final-s8-ultra-high 194541 and 200936, final-stock-hair-dialogue1 201324.
+- Its analyzer now judges costs against those runs (`tools/live_batches/release_qual/reference_final.json`): a rise beyond their spread plus
+  the floor fails the run. After the round 3 merges, run it, read the FAIL and EXPLAIN rows, and refresh the reference only with a reason.
+- `package_smoke` (staged, never run) starts the game from an unpacked release ZIP outside the repository, so nothing
+  can fall back to the main checkout's data. Run it for every candidate.
 
-## What the overnight run changed (details in PROGRESS and its 2026-11-21 archive)
+## What the night of 2026-11-21 changed (details in the PROGRESS archive 2026-11-21)
 
 Release profile, confirmed by the user 2026-11-21: `rt_hold_pack_base`, `rt_hair_header_early`, `rt_as_size_class`,
 `rt_cascade_keep_refused` on by default; `rt_hair_groom_async` in the RTX Hair On bundle (27 keys).
@@ -68,8 +63,9 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Release profile (do not change without a user decision)
 
-- Stock visible hair. Ultra: temporal post, exact-k, two GI rays. High: OMM and offline masks (OMM working again since
-  2026-11-21; High pays about 0.4 ms for it; kept on by the user 2026-11-21).
+- Stock visible hair. Ultra: temporal post, exact-k, two GI rays. High and Ultra: OMM and offline masks, active only in a
+  development checkout that has `data/assetdb/vt_alpha` (High pays about 0.4 ms, Ultra gains; kept on by the user
+  2026-11-21). In a download they do nothing; making the masks on the player's PC: P4_OMM.md 11.2j.
 - Always on: wf9 water camera correction, far-GI roof-leak fix. Low-latency scene On in High and Ultra, with the hit wait.
 - The four VRAM right-sizing policies are On by default. Since 2026-11-21 (confirmed by the user): hold pack
   base, strand header early, BLAS size classes, cascade keep refused.
@@ -81,12 +77,13 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Next work
 
-1. User action: publish (`.scratch/release/v0.9.6-beta/PUBLISH.md`). Setup tested and docs repackaged on 2026-11-21.
-2. Read the next user log: OMM accelerated commits, `[mem] ours`, BLAS refusals, groom "decoded ..., worker" lines.
+1. Merge the round 3 branches (one bundle, one merge-green), then ask the user for one live batch on Hotfix 11: `package_smoke`
+   on a repackaged candidate plus the two `release_final` jobs.
+2. Ask whether 0.9.7-beta was published, then repackage or correct the texts as above.
 3. `rt_mesh_pool_trim_move` (READY_FOR_LIVE, hx1 hair job with the key on).
-4. The known items above, cheapest first; emission replay packs would make `gi_far_roof_emission` testable.
+4. The known items above, cheapest first.
 5. RTX Hair: unconverted styles, head slot-key churn on appearance, then the preset decision.
-6. Deferred: L11, L12, L17, C4/C7/C8/C12, S-F05, T2; SHaRC removal; native Tilesets; water off-screen shading.
+6. Deferred: L11, L12, L17, C4/C7/C8/C12, S-F05, T2 (2026-11 lists); SHaRC removal; native Tilesets; water off-screen shading.
 
 ## Gates
 
@@ -95,9 +92,11 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Housekeeping
 
-- Worktrees with unmerged commits under `.claude/worktrees/` and 24 unmerged remote branches: still to review with the user.
-- Unregistered folders `agent-a0dba2e726bdabdad` and `ui-rework`: check for junctions before touching them.
-- `test-main` is used by merge-green; keep. Remove worktrees only with `scripts/remove-worktree.ps1 -Name <folder>`.
+- 11 remote branches are not in main. Close or keep: docs/progress/claude-h3-tooling.md (one reason each); the user decides.
+- About 45 worktrees under `.claude/worktrees/`, most of merged branches. `scripts/remove-worktree.ps1 -Name <folder>` now
+  refuses uncommitted or unpushed work unless `-Discard` is given.
+- Superseded data that could be deleted (2.2 GB in `data/assetdb`): same file.
+- `test-main` is used by merge-green; keep. `scripts/test-tree.ps1 -SkipBuild` builds when its last good build has other sources.
 - E: is a mounted disk: read free space with `Get-Volume -FilePath`, not drive E:.
 
 ## Rules that bit recently
@@ -115,11 +114,8 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Open for the user
 
-1. Answered 2026-11-21: overnight changes confirmed, OMM on in High, `gi_far_roof_emission` off, final test OK.
-2. Done: claude/docs-096 merged and repackaged (b7532c90). claude/docs-nexus adds the source link to the shipped
-   README and release notes: repackage and rerun verify_rc once more after it merges.
-3. Setup.exe: done (the user installed and tested it on 2026-11-21).
-4. Publish 0.9.6-beta (user action): upload to Nexus Mods only (Files tab). No GitHub release; the repository
-   https://github.com/NIGos/BG3RTX is public as the source (user decision 2026-11-21).
-5. Decide whether RTX Hair goes On in a preset. Unconverted styles: convert them or accept cards.
-6. The worktrees, folders and remote branches under review: keep, merge or remove.
+1. Was 0.9.7-beta uploaded to Nexus? If not, it needs the corrected texts first.
+2. Cutout masks for players: build the preparation step (3-4 days, Ultra gains about 1 ms at the camp; P4_OMM.md 11.2j), or
+   drop the OMM keys from High in the release profile.
+3. Does RTX Hair go On in a preset? Unconverted styles: convert them or accept cards.
+4. The branches, worktrees and old data listed under Housekeeping: keep or remove.

@@ -608,6 +608,24 @@ release ships the tools, the user's own install is the source, the output lives 
   to drop the .NET dependency. Integrity: masks keyed by the GTS GUID and the texture name, regenerated when a game
   patch changes the GTS (GUID check at startup, as the asset DB fingerprints its paks).
 
+**11.2j What players get, and what masks on their PC would take (feasibility, 2026-12-23; not implemented).**
+- Today: no download contains `data/assetdb/vt_alpha`, and nothing creates it. `rt_omm_dyn` bakes only draws with an
+  offline mask and switches the static micro-map path off, so a player has 0 micro-maps: the standard alpha test runs,
+  foliage shadows are correct, nothing is faster. The presets still set the keys (harmless).
+- Gain (RTX 5090, development masks): camp RT 8.65-8.75 ms instead of 9.37-10.08 (about 1 ms, Ultra); Water Queen's
+  House GI -0.33 ms on Ultra, +0.3 to +0.4 ms on High. So: Ultra only, outdoor scenes; about 80 MB of VRAM for masks.
+- Shape: one more item in the launcher's Preparation, like bg3rtx_hairconv (native, resumable, BelowNormal, cancel,
+  state file, output in the install folder, removed by uninstall). The pak and LZ4 readers exist (`tools/hairconv/pak`).
+  New: a native GTS/GTP reader (tile lookup, page chunks, tile border removal, mip levels) that copies the BC3 alpha
+  blocks (no re-encode), the mask and index writer, a shipped list of the texture names, and a GUID check after a patch.
+  Shipping LSLib instead means a self-contained .NET 8 tool (tens of MB) and a second runtime to support: not advised.
+- Effort: about 3-4 days (reader 1.5, writer and byte comparison against the 71 existing masks 0.5, launcher item
+  and uninstall 1, one live on an unpacked package 0.5). Risk: the page compression variants; compare all 71 bytewise.
+- Player cost: the 71 known masks read about 4 GB from the paks and write 81 MB. LSLib needs about 11 minutes; a native
+  reader that opens each page file once is bound by the disk, an estimated 1-3 minutes (not measured). All 1,174
+  textures: 1.3-1.7 GB and an estimated 30-60 minutes; not worth it before the list of 71 has proven itself.
+- Advice: do it only if an Ultra outdoor saving of about 1 ms is worth 3-4 days; before that, limit the keys to Ultra.
+
 **11.2i Implemented (2026-11-02); qualified by om4 2026-11-03: `rt_omm_dyn` (live; Ultra on, needs rt_omm=1 at startup, masks + B on).**
 - Bake (`common/omm_mask_bake.h`, shared by the CPU tests and `shaders/rt/omm_bake_mask.hlsl` bake): subdivision 4,
   four-state, one workgroup per triangle of the draw's soup range, one thread per micro-triangle (EXT order, the

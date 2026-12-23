@@ -39,7 +39,7 @@ if not db.exists() and len(ROOT.parents) > 2:
     db = ROOT.parents[2] / "data" / "assetdb" / "bg3rtx_assetdb.bin"
 if not dumps or not dis or not val or not db.exists() or not wa.find_dump(dumps, 0x7b44a567771ecbec):
     print(f"water_audit_test: SKIP (dumps {len(dumps)}, spirv-dis {bool(dis)}, spirv-val {bool(val)}, DB {db.exists()})")
-    sys.exit(0)
+    sys.exit(77)   # SKIP_RETURN_CODE: shown as skipped, not passed
 
 check("water_audit --check", wa.main(["--db", str(db), "--check"]) == 0)
 

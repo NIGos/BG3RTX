@@ -96,14 +96,15 @@ def main():
         print(f"captures done in {time.time() - t0:.0f} s, {lanes} at a time"
               f"{' (shared runs: run_s are not exclusive timings)' if lanes > 1 else ''}")
         if args.capture_only:
-            return
+            return 0
         from . import analyze
-        analyze.analyze_all(dirs, out, keep_raw=args.keep_raw)
+        ok = analyze.analyze_all(dirs, out, keep_raw=args.keep_raw)
     else:
         from . import analyze
         dirs = [Path(d) for d in args.dirs]
-        analyze.analyze_all(dirs, dirs[0].parent, keep_raw=args.keep_raw)
+        ok = analyze.analyze_all(dirs, dirs[0].parent, keep_raw=args.keep_raw)
+    return 0 if ok else 1   # a FAIL, INVALID or incomplete scene fails the command
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

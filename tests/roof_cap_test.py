@@ -37,6 +37,8 @@ class RoofCap(unittest.TestCase):
 
     def test_every_level_fits(self):
         db = ROOT / "data" / "assetdb" / "bg3rtx_assetdb.bin"
+        if not db.exists() and ROOT.parent.name == "worktrees":   # the shared DB lives in the main checkout
+            db = ROOT.parents[2] / "data" / "assetdb" / "bg3rtx_assetdb.bin"
         if not db.exists():
             self.skipTest("no asset DB in this checkout")
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "roof_stats.py"), str(db), "--check"],

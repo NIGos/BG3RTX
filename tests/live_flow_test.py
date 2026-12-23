@@ -1097,7 +1097,16 @@ class ReadinessBudgetTests(unittest.TestCase):
         # A slow actual build remains bounded by its learned delay plus margin.
         p[0]['wait_log_timeout'] = 180
         with patch.object(f.readiness_budget, 'estimate', return_value=dict(seconds=30, samples=3, source='test')):
-            self.assertEqual(f.readiness_budget.timeouts(j, p), [30.75])
+            # The startup keeps its limit; a later phase takes the learned one.
+            self.assertEqual(f.readiness_budget.timeouts(j, p), [180])
+            self.assertEqual(f.readiness_budget.timeouts(j, [phase('warm'), *p])[1], 30.75)
+        # A warm median never undercuts a cold rebuild (13.6 s), and never raises the plan's own limit.
+        with patch.object(f.readiness_budget, 'estimate', return_value=dict(seconds=1, samples=3, source='test')):
+            self.assertEqual(f.readiness_budget.timeouts(j, [phase('warm'), *p])[1], 14.25)   # one stats period
+            with patch.object(f.readiness_budget, 'minimum_wait', return_value=0):
+                self.assertEqual(f.readiness_budget.timeouts(j, [phase('warm'), *p])[1], f.readiness_budget.REBUILD_FLOOR_S)
+                p[0]['wait_log_timeout'] = 10
+                self.assertEqual(f.readiness_budget.timeouts(j, [phase('warm'), *p])[1], 10)
         # Reconciled quiet witnesses alone need no periodic announcement.
         p[0]['wait_log'] = p[0]['wait_log_fresh'] = [f.pipeline_readiness.QUIET]
         self.assertEqual(f.readiness_budget.minimum_wait(j, p[0], {}), 0)
@@ -1111,7 +1120,7 @@ class ReadinessBudgetTests(unittest.TestCase):
         j['live_flow'] = dict(settings_latency_s=1, settling_margin_s=2)
         with patch.object(f.readiness_budget, 'estimate', return_value=dict(seconds=7, samples=3, source='VALID median')):
             f.retime(j, p)
-        self.assertEqual(p[1]['wait_log_timeout'], 9)
+        self.assertEqual(p[1]['wait_log_timeout'], 13.6)   # REBUILD_FLOOR_S above the learned 7 + 2 s
         with tempfile.TemporaryDirectory() as directory:
             import subprocess
             root = Path(directory)
@@ -1121,7 +1130,7 @@ class ReadinessBudgetTests(unittest.TestCase):
                                   '--context', str(root/'context.json'), '--plan', str(root/'plan.json'),
                                   '--cache', str(root/'cache.json')], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(json.loads(run.stdout)[1], 9)
+            self.assertEqual(json.loads(run.stdout)[1], 13.6)
 
     def test_expected_wait_cap_and_full_allowance_deadline_are_distinct(self):
         j, p = fixture()
