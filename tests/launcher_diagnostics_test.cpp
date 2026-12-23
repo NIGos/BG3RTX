@@ -82,6 +82,10 @@ int wmain(int argc, wchar_t** argv) {
       entry(latest, "settings/effective-log.txt")->text.find("latest-config") != std::string::npos, "only latest logged configuration extracted");
     auto t = d::redact_text("C:/Users/Alice/foo C:\\\\Users\\\\Bob\\\\bar password='hello world' api_key=abc Bearer def https://name:pass@site ghp_1234567890123456\ncommandLine=private data\n");
     for (const char* secret : {"Alice", "Bob", "hello world", "=abc", "Bearer def", "name:pass", "ghp_123", "private data"}) check(t.find(secret) == t.npos, "redaction fixture");
+    {   // A value on the next line with text, plain lines untouched, several known paths in one text.
+      const std::string two = d::redact_text("plain one\npassword:\n\n  hunter2\nplain two\nC:\\fx\\a c:/FX/b\nplain three", L"C:\\fx");
+      check(two == "plain one\npassword:\n\n  [REDACTED]\nplain two\n[LOCAL_PATH]\\a [LOCAL_PATH]/b\nplain three", "redaction keeps other lines");
+    }
     auto cancelled = d::prepare_report(r, [](size_t, size_t) { return false; });
     check(cancelled.status == d::Status::Cancelled && cancelled.files.empty(), "prepare cancellation");
     HANDLE locked = CreateFileW((root / L"bg3rtx.log").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -92,7 +96,30 @@ int wmain(int argc, wchar_t** argv) {
     check(all(d::prepare_report(r)).find("invalid UTF-8") != std::string::npos, "unsupported text encoding recorded");
     r.max_file_bytes = 8;
     auto bounded = d::prepare_report(r);
-    check(all(bounded).find("oversized") != std::string::npos && !entry(bounded, "logs/bg3rtx.log"), "oversize skips whole input");
+    check(all(bounded).find("oversized") != std::string::npos && !entry(bounded, "logs/bg3rtx.log"), "an oversized log without room for a line is omitted");
+    {   // hunt3 P5: a log over the limit keeps its first and last lines, whole and redacted.
+      const fs::path big = root / L"big"; fs::create_directory(big);
+      std::string log = "first line C:\\Users\\Alice\\x password=headsecret\n";
+      for (int n = 0; log.size() < 6 * 1024 * 1024; ++n) log += "[frame] line " + std::to_string(n) + (n % 2000 ? " gpu 12.5 ms\n" : " token=middle" + std::to_string(n) + "\n");
+      log += "[cfg] knobs: preset=high\nlast line api_key=tailsecret\n";
+      write(big / L"bg3rtx.log", log); write(big / L"bg3rtx.ini", "a=1\n"); write(big / L"bg3rtx_user.ini", "preset=high\n"); write(big / L"VERSION.txt", "BG3RTX 1\n");
+      write(big / L"bg3rtx.prev.log", "previous\n");
+      d::Request br; br.install_root = big; br.system_text = "GPU"; br.issue = "x";
+      auto big_report = d::prepare_report(br);
+      const auto* e = entry(big_report, "logs/bg3rtx.log");
+      check(e && e->text.size() <= 4 * 1024 * 1024 + 65536 && e->text.size() > 3 * 1024 * 1024, "oversized log kept in part");
+      check(e->text.rfind("first line", 0) == 0 && e->text.find("last line api_key=[REDACTED]") != std::string::npos, "head and tail kept");
+      check(e->text.find("KB of this log left out here") != std::string::npos && e->note.find("start and end of a") != std::string::npos, "cut is named");
+      for (const char* secret : {"Alice", "headsecret", "tailsecret", "token=middle"}) check(e->text.find(secret) == std::string::npos, "cut log is redacted");
+      for (size_t at = 0, nl; (nl = e->text.find('\n', at)) != std::string::npos; at = nl + 1) {
+        const std::string l = e->text.substr(at, nl - at);
+        check(l.rfind("[frame] line ", 0) == 0 || l.rfind("first", 0) == 0 || l.rfind("last", 0) == 0 || l.rfind("[cfg]", 0) == 0 || l.rfind("[...", 0) == 0, "only whole lines");
+      }
+      check(entry(big_report, "settings/effective-log.txt")->text.find("preset=high") != std::string::npos, "last logged settings found in the kept end");
+      fs::remove_all(big);
+    }
+    check(launcher::scheduling_from(true, 1) == launcher::Scheduling::Off && launcher::scheduling_from(true, 2) == launcher::Scheduling::On &&
+          launcher::scheduling_from(false, 1) == launcher::Scheduling::Unknown && launcher::scheduling_from(true, 0) == launcher::Scheduling::Unknown, "GPU scheduling value");
     r.max_file_bytes = 4 * 1024 * 1024;
     r.max_files = 8;
     auto count_bound = d::prepare_report(r);
