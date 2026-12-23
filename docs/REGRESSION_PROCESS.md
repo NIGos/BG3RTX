@@ -39,7 +39,7 @@ Evidence: `.scratch/coord/hunt_*.md` and the 32 queue logs of 2026-11-21 in `cap
   - Output: one summary line per log, plus a row table for directories. It prints progress every 10 logs or 30 s and caches results in `build/liveness_cache.json`.
   - Modes: `--gate` exits 1 on DEAD. `--rules` checks the AGENTS.md rule.
 - **Wired:**
-  - (a) `scripts/test-queue.ps1` runs the checker after every run. Its lines and record field `liveness` go to `results.md`/`results.jsonl`, and `<log>.liveness.json` sits next to the kept log. A job with `"liveness": "gate"` is INVALID on a DEAD row, and `"off"` skips the check.
+  - (a) `scripts/test-queue.ps1` runs the checker after every run. Its lines and record field `liveness` go to `results.md`/`results.jsonl`, and `<log>.liveness.json` sits next to the kept log. A job with `"liveness": "gate"` is INVALID on a DEAD row, or on an UNPROVEN one whose scene has the content (since hunt 3 T12; a row that worked and then stopped is UNPROVEN), and `"off"` skips the check.
   - (b) The staged release smoke (`tools/live_batches_staged/release_final`) sets `"liveness": "gate"` on both jobs.
   - (c) Offline: `py -3 tools/live_batches/liveness.py captures/queue/logs`.
 - **Rule (AGENTS.md, CTest `liveness_test`, run by merge-green):**

@@ -15,7 +15,9 @@ per preset group of the log:
     py -3 tools/live_batches/liveness.py captures/queue/logs            (every *.log, cached, with progress)
     py -3 tools/live_batches/liveness.py --rules                        (AGENTS.md rule: every on key has a row)
 
---gate exits 1 when any row is DEAD (the release smoke and jobs with "liveness": "gate"); otherwise exit 0.
+A "positive" row that worked and then stopped (every line of the last half shows none) is UNPROVEN, not ALIVE.
+--gate exits 1 when any row is DEAD, or UNPROVEN for another reason than a scene without its content (only_if): the
+release smoke and jobs with "liveness": "gate" must prove every row. Otherwise exit 0.
 """
 from __future__ import annotations
 
@@ -29,7 +31,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = Path(__file__).with_name("liveness.json")
-VERSION = 3   # 2: 'follows'; 3: a 'once' row as a 'follows' cause
+VERSION = 4   # 2: 'follows'; 3: a 'once' row as a 'follows' cause; 4: a row that stopped working is UNPROVEN
+NO_SCENE = "scene precondition not met (only_if)"
 ALIVE, DEAD, UNPROVEN = "ALIVE", "DEAD", "UNPROVEN"
 _RANK = {ALIVE: 0, UNPROVEN: 1, DEAD: 2}
 _TS = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})")
@@ -359,12 +362,15 @@ def judge(rule, segs, detailed=False):
     for preset, g in groups.items():
         r = dict(seconds=round(g["seconds"], 1), lines=g["lines"])
         if rule.kind == "positive":
-            good = [v for v in g["values"] if (v >= rule.min if rule.min > 0 else v > 0)]
+            works = [(v >= rule.min if rule.min > 0 else v > 0) for v in g["values"]]
+            good, half = [v for v, w in zip(g["values"], works) if w], len(works) // 2
             r["max"] = max(g["values"]) if g["values"] else None
-            if good:
+            if good and half >= rule.min_lines and not any(works[-half:]):
+                status, why = UNPROVEN, f"worked, then stopped: none of the last {half} of {len(works)} lines shows work"
+            elif good:
                 status, why = ALIVE, f"{len(good)} of {len(g['values'])} lines show work (max {r['max']:g})"
             elif not g["scene"]:
-                status, why = UNPROVEN, "scene precondition not met (only_if)"
+                status, why = UNPROVEN, NO_SCENE
             elif not g["values"] and rule.silent_dead and detailed and g["seconds"] >= rule.min_s:
                 status, why = DEAD, f"its stats line never printed in {g['seconds']:.0f} s with detailed logging"
             elif len(g["values"]) >= rule.min_lines and g["seconds"] >= rule.dead_after_s:
@@ -427,6 +433,12 @@ def summary_counts(result):
         for r in per_preset.values():
             counts[r["status"]] += 1
     return counts
+
+
+def gate_failures(result):
+    """Rows a gated run did not prove: DEAD, or UNPROVEN although the scene has what the row needs."""
+    return [(row, preset, r) for row, per_preset in result.items() for preset, r in per_preset.items()
+            if r["status"] == DEAD or r["status"] == UNPROVEN and r["why"] != NO_SCENE]
 
 
 def report_lines(name, result):
@@ -514,7 +526,7 @@ def main(argv=None):
     ap.add_argument("--spec", default=str(SPEC))
     ap.add_argument("--root", default=str(ROOT), help="tree whose bg3rtx.ini, data/release.ini and settings schema apply")
     ap.add_argument("--json", help="write the full result here")
-    ap.add_argument("--gate", action="store_true", help="exit 1 when any row is DEAD")
+    ap.add_argument("--gate", action="store_true", help="exit 1 when any row is DEAD or not proven (docstring)")
     ap.add_argument("--cache", default=None, help="result cache (default build/liveness_cache.json for directories)")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--quiet", action="store_true", help="one summary line per log")
@@ -532,7 +544,7 @@ def main(argv=None):
     dead = False
     for name, result in results.items():
         lines = report_lines(Path(name).name, result)
-        dead |= summary_counts(result)[DEAD] > 0
+        dead |= bool(gate_failures(result))
         for line in (lines[:1] if a.quiet or many else lines):
             print(line, flush=True)
     if many:

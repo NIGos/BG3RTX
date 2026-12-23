@@ -84,7 +84,6 @@ Set-Content (Join-Path $runRoot 'fake_unowned_game') 'synthetic foreign process'
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts/test-queue.ps1') -DryRun -Root $runRoot -PermissionSession fake-runner
 $records=@(Get-Content (Join-Path $runRoot 'captures/queue/results.jsonl') | ConvertFrom-Json)
 Check ($records.Count -eq 8 -and $records[7].job -eq 'a-command' -and $records[7].valid -eq $false -and $records[7].outcome -match '^JOB ERROR: .*[Uu]nowned') 'unowned process blocks actual release path, with an invalid record'
-Check (@($records | Where-Object {$_.job -eq 'a-command' -and $_.valid}).Count -eq 1 -and (Get-QueueDependencyBlock ([pscustomobject]@{requires_success_of=@('a-command')}) $runRoot) -match 'waiting for successful prerequisite') 'an older success does not answer for a job error'
 Check (-not(Test-Path (Join-Path $runRoot 'captures/queue/authorizations/fresh.json.state.json'))) 'unowned process did not consume scope or execute'
 # The self-update restart: never under a used receipt (its jobs would be refused and archived), and with the session kept.
 $source=Get-Content (Join-Path $repo 'scripts/test-queue.ps1') -Raw

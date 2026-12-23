@@ -1,4 +1,5 @@
 """tools/live_batches/liveness.py: real lines of the 2026-11-21 queue logs (docs/REGRESSION_PROCESS.md)."""
+import gzip
 from pathlib import Path
 import json
 import sys
@@ -176,33 +177,30 @@ class Liveness(unittest.TestCase):
         for rid in ("water_compose", "water_reflections", "water_shadows"):
             self.assertEqual(next(r for r in self.spec["rows"] if r["id"] == rid)["presets"], ["ultra"])
 
-    def test_real_queue_logs_when_present(self):
-        logs = ROOT / "captures/queue/logs"
-        if not logs.is_dir() and ROOT.parent.name == "worktrees":   # a worktree: the queue logs live in the main checkout
-            logs = ROOT.parents[2] / "captures/queue/logs"
-        dead, alive = logs / "final-s8-ultra-high.1.040347.log", logs / "final-s8-ultra-high.1.062059.log"
-        if not alive.exists():
-            self.skipTest("no 2026-11-21 queue logs in this checkout")
-        _, _, res = L.run([p for p in (dead, alive) if p.exists()], cache_path=None)
-        a = res[str(alive)]
-        if dead.exists():   # deleted with the analysed raw logs since
-            self.assertEqual(L.log_status(res[str(dead)]["omm_handout_commits"]), L.DEAD)
-        self.assertEqual(L.log_status(a["omm_handout_commits"]), L.ALIVE)
-        self.assertEqual(a["omm_handout_commits"]["high"]["status"], L.ALIVE)
-        self.assertEqual(L.log_status(a["level_known"]), L.DEAD)
+    def test_gate_fails_on_an_unproven_or_stopped_row(self):
+        # hunt 3 T12: a row that worked for a moment, or whose line never came, passed the gate
+        t0 = 6 * 3600 + 21 * 60
+        r = self.check([READ_ULTRA] + stamp(t0, 5, 2, HANDOUT_ALIVE) + stamp(t0 + 10, 15, 2, HANDOUT_DEAD))
+        self.assertEqual(r["omm_handout_commits"]["ultra"]["status"], L.UNPROVEN)
+        self.assertIn("worked, then stopped", r["omm_handout_commits"]["ultra"]["why"])
+        r = self.check([READ_ULTRA] + stamp(t0, 15, 2, HANDOUT_DEAD) + stamp(t0 + 30, 5, 2, HANDOUT_ALIVE))
+        self.assertEqual(r["omm_handout_commits"]["ultra"]["status"], L.ALIVE)   # a late start is work
+        row = dict(status=L.UNPROVEN, why="0 lines (need 3)")
+        self.assertEqual(len(L.gate_failures({"a": {"ultra": row}})), 1)
+        self.assertEqual(L.gate_failures({"a": {"ultra": dict(row, why=L.NO_SCENE)}, "b": {"ultra": dict(row, status=L.ALIVE)}}), [])
 
-    def test_real_level_vote_logs_when_present(self):
-        # 2026-11-24 release smoke (level vote on, 12 'level unknown' lines during loads, then WLD_Main_A): ALIVE;
-        # 2026-11-21 (before the vote, the level never known): DEAD.
-        logs = ROOT / "captures/queue/logs"
-        if not logs.is_dir() and ROOT.parent.name == "worktrees":
-            logs = ROOT.parents[2] / "captures/queue/logs"
-        alive, dead = logs / "final-stock-hair-dialogue1.1.194918.log", logs / "final-s8-ultra-high.1.062059.log"
-        if not (dead.exists() and alive.exists()):
-            self.skipTest("no 2026-11-21/24 queue logs in this checkout")
-        _, _, res = L.run([alive, dead], cache_path=None)
-        self.assertEqual(L.log_status(res[str(alive)]["level_known"]), L.ALIVE)
-        self.assertEqual(L.log_status(res[str(dead)]["level_known"]), L.DEAD)
+    def test_real_release_smokes(self):
+        # Real S8 Ultra/High smokes of 2026-11-24, cut to these rows' lines (paths removed): 075628 before the level
+        # vote (level never known: DEAD, and its followers), 194541 after it. Rows added later are not judged here.
+        rows = ("omm_handout_commits", "level_known", "roof_volumes", "sun_replace_active", "sun_resolve")
+        rules = [r for r in self.rules if r.id in rows]
+        want = {"final-s8-ultra-high.1.194541": dict.fromkeys(rows, L.ALIVE),
+                "final-s8-ultra-high.1.075628": dict(dict.fromkeys(rows, L.DEAD), omm_handout_commits=L.ALIVE)}
+        for stem, expected in want.items():
+            text = gzip.decompress((ROOT / f"tests/fixtures/liveness/{stem}.log.gz").read_bytes()).decode("utf-8")
+            result = L.check_text(text, rules, self.profiles)
+            self.assertEqual({row: L.log_status(r) for row, r in result.items()}, expected, stem)
+            self.assertEqual(bool(L.gate_failures(result)), L.DEAD in expected.values())
 
 
 if __name__ == "__main__":

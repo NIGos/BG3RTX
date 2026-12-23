@@ -685,7 +685,7 @@ function Run-Job($file) {
         $lines += @($liveOut | Where-Object { $_ -match '^(liveness |  DEAD )' } | Select-Object -First 8)
         if ($job.liveness -eq 'gate') {
           if (-not $liveness) { $missing += 'liveness check did not run' }
-          elseif ($liveExit -ne 0) { $missing += @('liveness: ' + (@($liveOut | Where-Object { $_ -match '^  DEAD ' } | Select-Object -First 4) -join ' ; ')) }
+          elseif ($liveExit -ne 0) { $missing += @('liveness: ' + (@($liveOut | Where-Object { $_ -match '^  (DEAD|UNPROVEN) ' -and $_ -notmatch 'scene precondition not met' } | Select-Object -First 4) -join ' ; ')) }
         }
       }
     }
