@@ -1,8 +1,8 @@
-# Session handoff - 2026-12-23 (0.9.7-beta built, game updated, hunt round 3 running)
+# Session handoff - 2026-12-23 (hunt round 3 merged, game updated, 0.9.7-beta to rebuild)
 
-Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: the user's decisions of 2026-11-21 and 2026-11-24).
+Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: round 3 and the decisions in force).
 Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PRIMARY](RTX_HAIR_PRIMARY.md) 6g-6k,
-[SCENE_HANDOUT_DESIGN](SCENE_HANDOUT_DESIGN.md) section 8. Main at the start of round 3: 4590dfd7, ABI 31.
+[SCENE_HANDOUT_DESIGN](SCENE_HANDOUT_DESIGN.md) section 8. Main with round 3: 0c2198b2 plus docs, ABI 31.
 
 ## State
 
@@ -11,14 +11,15 @@ Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PR
   Medium, High, Ultra), Play on a fresh install saves the preset, two restart notices, tracker and level fixes.
   verify_rc 11 PASS, Setup SKIPPED (another install present). Hashes: RC_CHECK "Candidate". Upload set (Nexus only, no
   GitHub release): `.scratch/release/v0.9.7-beta/` with `PUBLISH.md`. **Publication by the user is not confirmed: ask.**
-- **Player texts corrected on claude/h3-tooling:** cutout masks and with them opacity micromaps never work in a download
+- **Player texts corrected on main:** cutout masks and with them opacity micromaps never work in a download
   (the masks derive from game textures and are not shipped). The built 0.9.7 archives and the `nexus/` folder of the upload
   set still carry the old README.md, USER_SETTINGS.md, changelog and sticky post: repackage before publishing, or, if it
   is already published, correct the Nexus texts and let the next version carry the files.
 - **Game update 2026-12-10 (Hotfix 11):** shaders unchanged, the executable changed. **No live run since.** The next live
   is first a check that hooks, level vote and Frame Generation still work on the new executable.
-- Hunt round 3 (whole-code review) is running: reports `.scratch/coord/hunt3_*.md`, fixes on `claude/h3-*` branches
-  (dlss, gi, hair, infra, lights, product, scene, tooling), to be merged by the coordinator. None is live-tested.
+- **Hunt round 3 (whole-code review) is merged** (0c2198b2, merge-green full: 252 of 252 tests, 0 skipped). Reports:
+  `.scratch/coord/hunt3_*.md`; per area: PROGRESS. **None of it is live-tested.** New keys, all off: `gi_mv_copy`,
+  `reflex_without_fg`, `fg_game_reset`.
 - Lives: every earlier go has expired. Ask again; after a go, tell the user and wait for their ok right before launching
   the runner. Nothing is queued. Staged jobs and their state: `tools/live_batches_staged/README.md`.
 
@@ -26,7 +27,7 @@ Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PR
 
 - `release_final` last passed on 2026-11-24: final-s8-ultra-high 194541 and 200936, final-stock-hair-dialogue1 201324.
 - Its analyzer now judges costs against those runs (`tools/live_batches/release_qual/reference_final.json`): a rise beyond their spread plus
-  the floor fails the run. After the round 3 merges, run it, read the FAIL and EXPLAIN rows, and refresh the reference only with a reason.
+  the floor fails the run. Run it on the round 3 main, read the FAIL and EXPLAIN rows, and refresh the reference only with a reason.
 - `package_smoke` (staged, never run) starts the game from an unpacked release ZIP outside the repository, so nothing
   can fall back to the main checkout's data. Run it for every candidate.
 
@@ -77,8 +78,9 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Next work
 
-1. Merge the round 3 branches (one bundle, one merge-green), then ask the user for one live batch on Hotfix 11: `package_smoke`
-   on a repackaged candidate plus the two `release_final` jobs.
+1. Ask the user for one live batch on Hotfix 11: `package_smoke` on a repackaged candidate, the two `release_final` jobs and
+   `gi_mv`. Read also: `light-list readback: ... (cached)` in the vote log, `[omm content] rt_omm_dyn=1`, no `compose refused`,
+   GPU cost not higher. By hand: launcher and Setup windows, a start from a folder with accents, hotkeys with and without focus.
 2. Ask whether 0.9.7-beta was published, then repackage or correct the texts as above.
 3. `rt_mesh_pool_trim_move` (READY_FOR_LIVE, hx1 hair job with the key on).
 4. The known items above, cheapest first.
@@ -92,10 +94,10 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Housekeeping
 
-- 11 remote branches are not in main. Close or keep: docs/progress/claude-h3-tooling.md (one reason each); the user decides.
+- 11 remote branches are not in main. Close or keep: PROGRESS, "Could be closed or deleted" (one reason each); the user decides.
 - About 45 worktrees under `.claude/worktrees/`, most of merged branches. `scripts/remove-worktree.ps1 -Name <folder>` now
   refuses uncommitted or unpushed work unless `-Discard` is given.
-- Superseded data that could be deleted (2.2 GB in `data/assetdb`): same file.
+- Superseded data that could be deleted (2.2 GB in `data/assetdb`): same place.
 - `test-main` is used by merge-green; keep. `scripts/test-tree.ps1 -SkipBuild` builds when its last good build has other sources.
 - E: is a mounted disk: read free space with `Get-Volume -FilePath`, not drive E:.
 
@@ -118,4 +120,6 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 2. Cutout masks for players: build the preparation step (3-4 days, Ultra gains about 1 ms at the camp; P4_OMM.md 11.2j), or
    drop the OMM keys from High in the release profile.
 3. Does RTX Hair go On in a preset? Unconverted styles: convert them or accept cards.
-4. The branches, worktrees and old data listed under Housekeeping: keep or remove.
+4. 4K native: Water lighting needs about 330 MB more VRAM (`rt_water_compose_mb=253`); today it keeps the game's water and logs it.
+   Raise the buffer automatically or not?
+5. The branches, worktrees and old data listed under Housekeeping: keep or remove.
