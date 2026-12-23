@@ -477,7 +477,7 @@ The image ids change between runs, so every input is found by its pass signature
 | tag | source | format / size |
 |---|---|---|
 | depth | depth attachment of the motion-vector pass (first fs `788dfdf60d8ed4cd`). The layer creates its own depth-only view | D24S8, render res |
-| motion vectors | colour attachment 0 of that pass | RG16F, render res (the game keeps three in rotation) |
+| motion vectors | colour attachment 0 of that pass | RG16F, render res (one image per level; the game replaces it when it recreates its render targets, not every frame) |
 | hudless | the pass that draws into a swapchain image (the UI composite): the non-RGBA8 output-sized image in its set 1. With HDR10 output that is fs `046c6949`, binding 1. SDR output uses another shader (`d16f63d8`), so images are classified by size and format, not by shader | RGB10A2, 3840x1600 |
 | UI colour + alpha | the same pass: the RGBA8 output-sized image in set 1 | RGBA8, 3840x1600 |
 | backbuffer | extent only (Streamline owns the swapchain) | |

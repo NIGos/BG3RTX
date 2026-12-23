@@ -184,7 +184,9 @@ NO_PIPELINE = set("fg_destroy_wait_exact fg_present_metering hit_ao_rays rt_scen
     # skips the commit-time query (layer/rtscene.cpp). The same pipelines (constant 1051 follows rt_scene_handout).
     "rt_scene_handout_hit_wait "
     # r3-core: rt_sun_overlap only reorders the existing rt_shadow / rt_sun_resolve dispatches (core/gi.cpp run_pre).
-    "rt_sun_overlap".split())
+    "rt_sun_overlap "
+    # h3-gi: gi_mv_copy adds an image copy after the game's velocity pass; the shaders read has_mv from the push.
+    "gi_mv_copy".split())
 for key in NO_PIPELINE:
     TABLE[key] = []
 
