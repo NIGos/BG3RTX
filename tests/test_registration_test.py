@@ -1,4 +1,5 @@
 """Keep portable QA and asset suites reachable through build.ps1 -Test."""
+import json
 import re
 import unittest
 from pathlib import Path
@@ -18,6 +19,24 @@ class TestRegistration(unittest.TestCase):
         self.assertIn("defaultTestLoader.discover", wrapper)
         self.assertIn("tools/assets/tests", wrapper)
         self.assertIn("sys.exit(not result.wasSuccessful())", wrapper)
+
+    # Manual branch gates: byte identity against the merge base with main, minutes of DXC. merge-green compiles every
+    # request (tools/compile_shaders.py) and checks identity with tools/shader_identity.py.
+    MANUAL = {"hair_origin_shader", "hit_emission_shader", "ls_exact_k_shader", "native_hit_bounce_shader",
+              "native_scalp_shader", "rf_hit_shade_shader"}
+
+    def test_every_python_test_is_registered_or_manual(self):
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        names = set(" ".join(re.findall(r"foreach\(py_test (.*?)\)", cmake, re.S)).split())
+        names |= set(re.findall(r"tests/(\w+)_test\.py", cmake))
+        have = {p.name[:-len("_test.py")] for p in (ROOT / "tests").glob("*_test.py")}
+        self.assertEqual(have - names, self.MANUAL)
+
+    def test_expected_skips_name_registered_tests(self):
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        for name, reason in json.loads((ROOT / "tests/expected_skips.json").read_text(encoding="utf-8")).items():
+            self.assertIn(name.removesuffix("_test"), cmake, name)
+            self.assertGreater(len(reason), 20, name)
 
 
 if __name__ == "__main__":

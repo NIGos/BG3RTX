@@ -140,8 +140,10 @@ add_custom_command(TARGET VkLayer_bg3rtx POST_BUILD
 
 # Unit test of the inline-hook guard (layer/hookguard.cpp): mock Detours-style patches.
 add_executable(hookguard_test tools/hookguard_test.cpp layer/hookguard.cpp)
+add_test(NAME hookguard_test COMMAND hookguard_test)
 
-# Track D tools: offline check of the XFB shader patch.
+# Track D tools: offline check of the XFB shader patch over a folder of dumps (a tool, not a CTest: capture_stride_test
+# covers the patch).
 add_executable(xfb_patch_test tools/xfb_patch_test.cpp)
 # Track D cost probe: BLAS/TLAS builds over a captured scene.bin on its own device.
 add_executable(geo_blas_bench tools/geo_blas_bench.cpp)
@@ -427,6 +429,14 @@ if(Python3_Interpreter_FOUND)
     # A unittest run that skipped cases (no asset DB, no dumped GLSL, no PowerShell) shows as Skipped, not as a pass.
     set_tests_properties(${py_test}_test PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}" SKIP_REGULAR_EXPRESSION "OK \\(skipped=")
   endforeach()
+  foreach(py_test gi_1ray_qual/test_analyze tileset_qual/test_evidence)
+    get_filename_component(py_name ${py_test} DIRECTORY)
+    add_test(NAME ${py_name}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/live_batches/${py_test}.py
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(${py_name}_test PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}")
+  endforeach()
+else()
+  message(WARNING "Python 3 not found: about 100 tooling and release tests are not registered (build.ps1 -Test refuses such a run)")
 endif()
 # Asset database loader (layer/assetdb.cpp) against data/assetdb; skips when not built.
 add_executable(se_classification_test tests/se_classification_test.cpp layer/sebridge.cpp)
@@ -436,6 +446,7 @@ add_executable(assetdb_test tests/assetdb_test.cpp layer/assetdb.cpp layer/sebri
 target_include_directories(assetdb_test PRIVATE ${VULKAN_SDK}/Include)
 target_compile_definitions(assetdb_test PRIVATE BG3RTX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME assetdb_test COMMAND assetdb_test)
+set_tests_properties(assetdb_test PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME assetdb_malformed_test COMMAND assetdb_test --malformed)
 add_executable(layer_cpu_test tests/layer_cpu_test.cpp)
 add_test(NAME layer_cpu_test COMMAND layer_cpu_test)
@@ -551,6 +562,7 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME water_audit_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/water_audit_test.py
            "${CMAKE_BINARY_DIR}" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(water_audit_test PROPERTIES SKIP_RETURN_CODE 77)
   if(BG3RTX_WATER_FS_DUMP)
     set_tests_properties(water_audit_test PROPERTIES FIXTURES_REQUIRED water_fs_patched)
   endif()

@@ -1,0 +1,3 @@
+{
+  "assets_discovery_test": "1 of 127 cases: the zstd case of tools/assets/tests/test_readers.py asks for Python 3.14 although the zstandard package is enough"
+}

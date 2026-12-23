@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
     fclose(f);
   } else {
     printf("SKIP: %s not built\n", path.c_str());
-    return 0;
+    return 77;   // SKIP_RETURN_CODE: shown as skipped, not passed
   }
   const Bg3AssetDbApi* a = bg3::assetdb_api();
   CHECK(a->version == BG3RTX_ASSETDB_API_VERSION && a->struct_size == sizeof(Bg3AssetDbApi));

@@ -74,7 +74,9 @@ if (-not $Watch) {
     $testArgs = @()
     if ($TestRegex) { $testArgs += @('-R', $TestRegex) }
     ctest --test-dir $build --output-on-failure --no-tests=error @testArgs | ForEach-Object {
-      if ($_ -match '^\s*\d+/\d+ Test\s+#\d+: (\S+) \.*\s*(.*?)\s+([0-9.]+) sec') { $times.Add([pscustomobject]@{ Name = $matches[1]; Sec = [double]$matches[3] }) }
+      if ($_ -match '^\s*\d+/\d+ Test\s+#\d+: (\S+) \.*\s*(.*?)\s+([0-9.]+) sec') {
+        $times.Add([pscustomobject]@{ Name = $matches[1]; Sec = [double]$matches[3]; Skipped = $matches[2] -match 'Skipped' })
+      }
       $_
     }
     $code = $LASTEXITCODE
@@ -84,7 +86,16 @@ if (-not $Watch) {
       $top = $times | Sort-Object Sec -Descending | Select-Object -First 5 | ForEach-Object { '{0} {1:N1} s' -f $_.Name, $_.Sec }
       Write-Host ("slowest tests of {0} ({1:N0} s summed): {2}" -f $times.Count, $sum, ($top -join ', '))
     }
+    # Every skip is deliberate: tests/expected_skips.json names it and what it needs. Any other skip fails the run.
+    $list = Join-Path $root 'tests\expected_skips.json'
+    $known = if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list -Raw | ConvertFrom-Json }
+    $skipped = @($times | Where-Object Skipped)
+    $unknown = @($skipped | Where-Object { -not $known.($_.Name) } | ForEach-Object Name)
+    Write-Host "skipped tests: $($skipped.Count) of $($times.Count)"
+    foreach ($t in $skipped) { Write-Host "  $($t.Name): $(if ($known.($t.Name)) { $known.($t.Name) } else { 'NOT EXPECTED' })" }
     Write-LongrunSummary 'build.ps1 steps'
+    if (-not $code -and $unknown.Count) { throw "tests skipped without a reason in tests/expected_skips.json: $($unknown -join ', ')" }
+    if (-not $code -and -not $TestRegex -and (Test-Path -LiteralPath (Join-Path $root 'tests\test_registration_test.py')) -and $times.Name -notcontains 'test_registration_test') { throw 'the Python tests are not registered: install Python 3 and configure again' }
     if ($code) { throw ("unit tests failed. $blocked").Trim() }
   }
   return
