@@ -11,6 +11,8 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include "../common/path_encoding.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -112,19 +114,9 @@ void scan(const std::string& s, std::vector<std::pair<char, std::string>>& incs,
   }
 }
 
-std::wstring widen(const std::string& s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-  std::wstring w(n ? n - 1 : 0, L'\0');
-  if (n) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-  return w;
-}
-
-std::string narrow(const std::wstring& w) {
-  int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
-  std::string s(n ? n - 1 : 0, '\0');
-  if (n) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, s.data(), n, nullptr, nullptr);
-  return s;
-}
+std::wstring widen(const std::string& path) { return paths::wide(path); }
+// Logical names, not paths: UTF-8, as the include directives of the sources.
+std::string narrow(const std::wstring& name) { return paths::utf8(name); }
 
 bool read_all(const std::wstring& path, std::string& out) {
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,

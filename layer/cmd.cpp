@@ -512,9 +512,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateCommandPool(VkDevice device,const Vk
   return r;
 }
 static VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device,VkCommandPool pool,const VkAllocationCallbacks* allocator) {
-  device_of(device)->vk.DestroyCommandPool(device,pool,allocator);
+  // Before the driver's destroy: another thread may get the same pool and command buffer handles at once.
   omm::pool_discard(pool,true);
   discard_recordings(device,pool,true);
+  device_of(device)->vk.DestroyCommandPool(device,pool,allocator);
 }
 static VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool pool,VkCommandPoolResetFlags flags) {
   const auto r=device_of(device)->vk.ResetCommandPool(device,pool,flags);
@@ -544,13 +545,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device, co
 
 static VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandPool pool, uint32_t n,
                                                      const VkCommandBuffer* cmds) {
-  device_of(device)->vk.FreeCommandBuffers(device, pool, n, cmds);
-  for (uint32_t i = 0; i < n; ++i)
+  for (uint32_t i = 0; i < n; ++i)   // before the driver's free: see DestroyCommandPool
     if (cmds[i]) {
       omm::command_discard(cmds[i],true);
       bvh_cmd_reset(cmds[i]);   // freed without (another) submit: our builds in it never run
       cmd_forget(cmds[i]);
     }
+  device_of(device)->vk.FreeCommandBuffers(device, pool, n, cmds);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, const VkCommandBufferBeginInfo* bi) {

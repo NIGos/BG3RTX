@@ -28,6 +28,7 @@
 // triangles are rasterised on the CPU and compared with the frame's own depth
 // buffer, and the world-space triangle normals with the G-buffer normals.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "cpu_detail.h"
 #include "hit_material.h"
 #include "../common/native_hit_writes.h"
@@ -828,7 +829,7 @@ struct Raster {
 void png_thread(std::vector<std::pair<std::string, std::vector<uint8_t>>> imgs, uint32_t w, uint32_t h) {
   std::thread([&] {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (auto& [path, rgb] : imgs) write_png(std::wstring(path.begin(), path.end()), w, h, rgb);
+    for (auto& [path, rgb] : imgs) write_png(paths::wide(path), w, h, rgb);
     if (SUCCEEDED(co)) CoUninitialize();
   }).join();
 }
@@ -2245,7 +2246,7 @@ void geo_pass_ending(VkCommandBuffer cmd, CmdState* s) {
 // everything that did not make it into the RT soup as it should.
 void rt_capture_stats(const Capture& c) {
   if (c.discard_filter && c.record_frame % uint64_t(stats_period(unsigned((std::max)(cfg_int("rt_timing_frames", 300), 30)))) == 0)
-    log("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
+    log_stats("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
         (unsigned long long)c.record_frame, (unsigned long long)c.discard_skipped);
   g_alpha_demand_prev = c.alpha_demand;
   // In the opt-in material/Hair streams, capacity-forced alpha fallbacks must not

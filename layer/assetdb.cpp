@@ -15,6 +15,7 @@
 //      change after a load (or a wrong hint) is picked up.
 #include "assetdb.h"
 #include "sebridge.h"
+#include "../common/path_encoding.h"
 
 #include <shellapi.h>  // CommandLineToArgvW
 #pragma comment(lib, "shell32.lib")
@@ -219,8 +220,8 @@ static std::string main_checkout(const std::string& root) {
 const char* g_db_source = "?";   // logged with the load ("[assetdb] loaded ... (source)")
 
 std::string db_path() {
-  char env[MAX_PATH] = {};
-  if (GetEnvironmentVariableA("BG3RTX_ASSETDB", env, MAX_PATH)) {
+  const std::string env = paths::env_path("BG3RTX_ASSETDB", 48, log);
+  if (!env.empty()) {
     g_db_source = "BG3RTX_ASSETDB";
     return env;
   }

@@ -1452,6 +1452,10 @@ void rrpost_forget_image(VkImage image) {
 void rrpost_temporal(VkCommandBuffer cmd, const Bg3Binding& depth, const Bg3Binding& mv,
                      const float jitter[2], const float scale[2], bool reset, uint32_t ow, uint32_t oh) {
   std::lock_guard<std::mutex> lock(g_mu);
+  static uint64_t refused = 0;
+  const auto temporal_refused = [&](const char* why) {
+    if (++refused <= 4 || refused % 300 == 0) log("[rrpost] temporal REFUSED: %s (%llu so far)", why, (unsigned long long)refused);
+  };
   g_temporal_active = false;
   // ngx.cpp clears the MV input when any of the jitter / MV-scale parameters is missing.
   g_align_ok = mv.view && std::isfinite(jitter[0]) && std::isfinite(jitter[1]);
@@ -1477,7 +1481,7 @@ void rrpost_temporal(VkCommandBuffer cmd, const Bg3Binding& depth, const Bg3Bind
       mv.width != w || mv.height != h || !std::isfinite(jitter[0]) || !std::isfinite(jitter[1]) ||
       !std::isfinite(scale[0]) || !std::isfinite(scale[1])) {
     g_hist_valid = false;
-    log("[rrpost] temporal REFUSED: missing/invalid RR depth, motion or jitter"); return;
+    temporal_refused("missing/invalid RR depth, motion or jitter"); return;
   }
   const bool resize = g_hist_ac[0].w != w || g_hist_ac[0].h != h || g_hist_ow != ow || g_hist_oh != oh;
   if (resize || reset) for (auto& history : g_history) {
@@ -1491,7 +1495,7 @@ void rrpost_temporal(VkCommandBuffer cmd, const Bg3Binding& depth, const Bg3Bind
     allocated = img_ensure(dd, g_hist_meta[i], VK_FORMAT_R32G32B32A32_SFLOAT, w, h, "temporal depth/MV") && allocated;
   }
   if (!allocated || !pipeline(dd, g_pipes[P_TEMPORAL_FINAL])) {
-    g_hist_valid = false; log("[rrpost] temporal REFUSED: resources/pipeline"); return;
+    g_hist_valid = false; temporal_refused("resources/pipeline"); return;
   }
   const uint32_t next = 1 - g_hist_index;
   to_general(dd, cmd, {&g_hist_ac[next], &g_hist_eb[next], &g_hist_meta[next]});
@@ -1520,7 +1524,7 @@ void rrpost_temporal(VkCommandBuffer cmd, const Bg3Binding& depth, const Bg3Bind
   for (int i = 0; i < 2; ++i) pc.uvmap[i] = bg3::post_temporal::history_offset(g_hist_jitter[i], jitter[i], shift_key);
   pc.uvscale[0] = scale[0]; pc.uvscale[1] = scale[1];
   if (!run(dd, cmd, P_TEMPORAL, b, pc, (w + 7) / 8, (h + 7) / 8)) {
-    g_hist_valid = false; log("[rrpost] temporal REFUSED: dispatch"); return;
+    g_hist_valid = false; temporal_refused("dispatch"); return;
   }
   g_history[next].producer.record(recording);
   g_history[next].frame = frame_index();

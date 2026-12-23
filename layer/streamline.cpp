@@ -24,6 +24,7 @@
 // Camera matrices come from the velocity pass's uniform buffers (set 0
 // bindings 2 and 5), read on the CPU from the game's mapped memory.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "../common/fg_stability.h"
 #include "../common/fg_copy_lease.h"
 #include "../common/fg_present_stats.h"
@@ -220,13 +221,6 @@ const char* res_str(sl::Result r) {
     case sl::Result::eWarnOutOfVRAM: return "eWarnOutOfVRAM";
     default: return "?";
   }
-}
-
-std::wstring widen(const std::string& s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-  std::wstring w(size_t(n > 0 ? n - 1 : 0), L'\0');
-  if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-  return w;
 }
 
 // ---------------------------------------------------------------------------
@@ -1448,7 +1442,7 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
     return;
   }
   std::string dir = bin_dir() + (cfg_int("sl_dev", 0) ? "\\sl_dev" : "\\sl");
-  std::wstring wdir = widen(dir);
+  std::wstring wdir = paths::wide(dir);
   g_vulkan1 = GetModuleHandleA("vulkan-1.dll");
   g_interposer = LoadLibraryW((wdir + L"\\sl.interposer.dll").c_str());
   if (!g_interposer) {
@@ -1477,7 +1471,7 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   }
 
   static std::wstring s_dir = wdir;
-  static std::wstring s_logs = widen(root_dir() + "\\sl_logs");
+  static std::wstring s_logs = paths::wide(root_dir() + "\\sl_logs");
   make_dirs(root_dir() + "\\sl_logs");
   static const wchar_t* paths[] = {s_dir.c_str()};
   static const sl::Feature all_features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
@@ -2952,6 +2946,13 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
   bool stable = g_fg_stability.update(frame,ready,stable_n);
   int want = stable && gen ? int(gen+1) : 0;
   if (g_sl.DLSSGSetOptions && (want != g_fg_applied || flags != g_flags_applied)) {
+    // The same call refused again at every present: the first four times and every 300th are logged.
+    static int refused_want = 0;
+    static uint32_t refused_flags = 0;
+    static uint64_t refused = 0;
+    if (want != refused_want || flags != refused_flags) refused = 0;
+    refused_want = want; refused_flags = flags;
+    const bool say = refused < 4 || refused % 300 == 0;
     uint32_t missing=0, stale=0;
     for (uint32_t i=0; i<4; ++i) {
       if (!input_snapshot[i].image) missing |= 1u << i;
@@ -2959,7 +2960,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
     }
     const char* reason = fg<2 ? "requested-off" : !g_max_generated ? "capability-not-ready" : !g_token ? "no-token" : tagged && (tag_result!=sl::Result::eOk || constants_result!=sl::Result::eOk) ? "input-api-failure" : !ready ? "missing-or-stale-input" :
                          !stable ? "stability-cooldown" : flags!=g_flags_applied && want==g_fg_applied ? "flags-only" : "stable-inputs";
-    log("[sl] FG decision frame %llu: applied %d -> want %d requested %d; reason %s; ready %u stable %u "
+    if (say) log("[sl] FG decision frame %llu: applied %d -> want %d requested %d; reason %s; ready %u stable %u "
         "missing 0x%x stale 0x%x (depth=1 MV=2 hudless=4 UI=8); tag API %s constants %s; "
         "last destroy image %p frame %llu current roles 0x%x reset %u; cooldown destroy frame %llu; current-only %d",
         (unsigned long long)frame,g_fg_applied,want,fg,reason,unsigned(ready),unsigned(stable),missing,stale,
@@ -2967,7 +2968,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
         (void*)destroy_snapshot.image,(unsigned long long)destroy_snapshot.frame,destroy_snapshot.current_roles,
         unsigned(destroy_snapshot.reset),(unsigned long long)g_fg_stability.last_destroy.load(),cfg_int("fg_current_destroy_only",1));
     const char* names[] = {"depth","MV","hudless","UI"};
-    for (uint32_t i=0; i<4; ++i) {
+    for (uint32_t i=0; say && i<4; ++i) {
       const Img& input=input_snapshot[i];
       log("[sl] FG input %s: image %p view %p extent %ux%u age %llu layout %d",
           names[i],(void*)input.image,(void*)input.view,input.w,input.h,
@@ -2980,8 +2981,10 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
     o.onErrorCallback = &api_error_cb;
     o.enableUserInterfaceRecomposition = cfg_int("fg_ui_recompose", 0) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
     sl::Result r = g_sl.DLSSGSetOptions(0, o);
-    log("[sl] slDLSSGSetOptions(mode %s, frames to generate %u, flags 0x%x): %s", want >= 2 ? "on" : "off",
+    if (say || r == sl::Result::eOk)
+      log("[sl] slDLSSGSetOptions(mode %s, frames to generate %u, flags 0x%x): %s", want >= 2 ? "on" : "off",
         o.numFramesToGenerate, flags, res_str(r));
+    refused = r == sl::Result::eOk ? 0 : refused + 1;
     if (r == sl::Result::eOk) {
       g_fg_applied = want;
       g_flags_applied = flags;

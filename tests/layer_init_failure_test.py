@@ -152,7 +152,8 @@ int main() {
         sl = (ROOT / 'layer/streamline.cpp').read_text(encoding='utf-8')
         start = sl.index('    sl::Result r = g_sl.DLSSGSetOptions(0, o);')
         end = sl.index('\n  }\n\n  {\n    std::lock_guard<std::mutex> lock(g_fence_mu);', start)
-        fg_apply = 'void apply(int want, uint32_t flags, uint64_t frame) { Options o{};\n' + sl[start:end] + '\n}'
+        fg_apply = ('void apply(int want, uint32_t flags, uint64_t frame) { Options o{};\n'
+                    '  static uint64_t refused = 0; const bool say = true;\n' + sl[start:end] + '\n}')
         source = (FIXTURE + '\n' + function('layer/rrpost.cpp', 'bool ensure_layout(DeviceData* dd)') + '\n'
                   + function('layer/hotreload.cpp', 'bool alloc_image(') + '\n'
                   + function('layer/ngx.cpp', 'static bool ensure_layouts(DeviceData* dd)') + '\n'
