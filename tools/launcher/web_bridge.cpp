@@ -153,10 +153,16 @@ const char* apply_text(st::Apply mode,bool release){
   }
 }
 }
-Bridge::Bridge(State& state,Hooks hooks):state_(state),hooks_(std::move(hooks)) {
+Bridge::Bridge(State& state,Hooks hooks):state_(state),hooks_(std::move(hooks)) {adopt_state();}
+void Bridge::adopt_state() {
   auto m=effective();for(size_t i=0;i<kShortcutCount;++i){auto v=st::lookup(m,bg3::hotkeys::ids[i]);if(!v.empty())state_.shortcuts[i]=state_.loaded_shortcuts[i]=v;}dev=st::same_value(st::lookup(m,"dev"),"1");
   experimental=!dev&&st::same_value(st::lookup(m,"experimental_options"),"1");
   for(int i=0;i<st::kKnobCount;++i){auto& k=st::kKnobs[i];if(!shown(k)||(k.kind==st::Kind::Choice&&!st::choice_visible(k,state_.values[i],dev,opt_in())))state_.values[i]=-1;}
+}
+void Bridge::settings_reloaded(){
+  lowered_.changed.clear();remembered_.clear();notice_.clear();notice_also_.clear();notice_anchor_.clear();can_undo_=false;
+  has_retry_=false;write_error_.clear();adopt_state();lower_for_gpu();
+  status_="The settings file changed outside this window and was loaded again.";
 }
 st::Map Bridge::effective(const State& s) const {st::Map m;st::apply_layer(m,s.base);st::apply_layer(m,s.user);for(int i=0;i<st::kKnobCount;++i){st::KVList kv;st::knob_kvs(st::kKnobs[i],s.values[i],kv);for(auto& v:kv)m[v.first]=v.second;}return m;}
 st::Map Bridge::effective() const {return effective(state_);}
@@ -164,13 +170,24 @@ bool Bridge::shown(const st::Knob& k) const {return st::knob_visible(k,dev,opt_i
 bool Bridge::is_collection_intent(const std::string& message){Object o;return Parser{message}.parse(o)&&get<std::string>(o,"type")=="prepareReport";}
 bool Bridge::is_export_intent(const std::string& message){Object o;return Parser{message}.parse(o)&&get<std::string>(o,"type")=="exportReport";}
 bool Bridge::is_cancel_collection_intent(const std::string& message){Object o;if(!Parser{message}.parse(o))return false;auto type=get<std::string>(o,"type");return type=="closeReport"||type=="cancelReport";}
-void Bridge::set_compatibility(GraphicsInspection p,int selected){inspection_=std::move(p);selected_=selected<0?default_adapter(inspection_):selected;compatibility_=assess_compatibility(inspection_,selected_);state_.caps=compatibility_.caps;state_.suggested=compatibility_.model_preset;state_.have_gpu=selected_>=0&&size_t(selected_)<inspection_.adapters.size();if(state_.have_gpu)state_.gpu=inspection_.adapters[selected_].gpu;}
+void Bridge::set_compatibility(GraphicsInspection p,int selected){inspection_=std::move(p);selected_=selected<0?default_adapter(inspection_):selected;compatibility_=assess_compatibility(inspection_,selected_);state_.caps=compatibility_.caps;state_.suggested=compatibility_.model_preset;state_.have_gpu=selected_>=0&&size_t(selected_)<inspection_.adapters.size();if(state_.have_gpu)state_.gpu=inspection_.adapters[selected_].gpu;lower_for_gpu();}
+void Bridge::lower_for_gpu(){
+  // Values this GPU cannot run are lowered now, named, and written with the next change or at Play.
+  static const char* const headline="Lowered to what this GPU can run";
+  if(notice_==headline){notice_.clear();notice_also_.clear();}
+  lowered_.apply(state_);
+  if(!lowered_.changed.empty()){notice_=headline;notice_also_.clear();notice_anchor_.clear();can_undo_=false;
+    for(auto& [i,v]:lowered_.changed)notice_also_.push_back(change_line(i,v.first,v.second));}
+}
 // Dependencies of an edited set of values, resolved as the click is made (docs/ui_rework/PROPOSAL.md 2.3): what the
 // player turned down since `before` stays down and lowers what needs it; everything else gets its prerequisites
-// raised, with the startup keys they need. A need that cannot be met blocks the change, and nothing is written.
+// raised, with the startup keys they need. A need of the choice just made that cannot be met blocks the change, and
+// nothing is written; anything that was already so in the file does not. With an unknown GPU needs count as supported.
 bool Bridge::resolve(State& next,const std::vector<int>& before,st::KVList& keys,std::string& blocked) const {
-  auto p=st::preview_dependencies(next.values,effective(next),next.caps,true,dev,experimental,opt_in(),&before);
-  if(!p.blocked.empty()){blocked=join(p.blocked,". ")+".";return false;}
+  const unsigned caps=next.have_gpu||next.caps?next.caps:~0u;
+  auto p=st::preview_dependencies(next.values,effective(next),caps,true,dev,experimental,opt_in(),&before);
+  const auto refused=st::refused_choices(next.values,before,p.values,caps);
+  if(!refused.empty()){blocked=join(refused,". ")+".";return false;}
   next.values=p.values;keys=p.required_keys;return true;
 }
 // Instant apply: `next` is written through the save hook now. On success it becomes the state, the previous state
@@ -206,7 +223,7 @@ bool Bridge::commit(State next,bool next_experimental,st::KVList keys,const std:
   }
   also.insert(also.end(),key_lines.begin(),key_lines.end());
   state_=std::move(next);state_.loaded_dlss5_runtime_path=state_.dlss5_runtime_path;state_.loaded_shortcuts=state_.shortcuts;experimental=next_experimental;
-  ab_selection_.pending=false;write_error_.clear();has_retry_=false;status_.clear();
+  lowered_.changed.clear();ab_selection_.pending=false;write_error_.clear();has_retry_=false;status_.clear();
   notice_=headline;notice_also_=std::move(also);notice_anchor_=anchor;
   undo_=previous;can_undo_=undoable;return true;
 }
@@ -295,13 +312,14 @@ std::string Bridge::handle(const std::string& message){
     if(!can_play_)status_="Choose the game folder or close the running game to enable Play.";
     else{
       // The file is already what the page shows. A file from an older version may still lack a prerequisite or a
-      // startup key: those are written first, and named.
+      // startup key: those are written first, and named. Play never refuses a value that was already in the file.
       State next=state_;st::KVList keys;std::string blocked;
-      if(!resolve(next,next.values,keys,blocked)){status_="The game was not started. "+blocked;return state_json();}
+      const bool lowered=!lowered_.changed.empty();
+      resolve(next,next.values,keys,blocked);
       // A fresh install has no user file: write the shown preset, else the game runs without `preset=` and the release
       // policy keeps the High/Ultra automatic paths (opacity micromaps, cutout masks) off (0.9.5 saved on every Play).
       const bool no_preset=!st::parse_ini(state_.user_text).count("preset");
-      if((next.values!=state_.values||!keys.empty()||no_preset)&&!commit(std::move(next),experimental,keys,"Settings completed before Play",{}))return state_json();
+      if((next.values!=state_.values||!keys.empty()||no_preset||lowered)&&!commit(std::move(next),experimental,keys,"Settings completed before Play",{}))return state_json();
       std::string error;
       if(!hooks_.play||!hooks_.play(error))status_=error.empty()?"The game could not start. See Help & support.":error;
       else{status_=error.empty()?"Game started.":error;can_play_=false;}
@@ -360,7 +378,11 @@ std::string Bridge::state_json() const {
         for(auto& n:k.required_on)if(n.key&&c>=n.min_choice){if(!requirements.empty())requirements+="; ";requirements+=std::string("needs ")+n.label;}
       }else{reason=release_reason(k,c,state_.caps,state_.values);requirements=release_requirements(k,c);}
       out+="{\"value\":"+std::to_string(c)+",\"label\":"+q(k.choices[c].label)+",\"apply\":"+q(apply_text(st::transition_apply(k,value,c),!developer))+",\"enabled\":"+b(available)+",\"reason\":"+q(reason)+",\"requirements\":"+q(requirements)+",\"maturity\":"+q(st::choice_maturity(k,c))+"}";}
-    out+="],\"min\":"+std::to_string(k.slider.min)+",\"max\":"+std::to_string(k.slider.max)+",\"step\":"+std::to_string(k.slider.step)+",\"hasOff\":"+b(k.slider.has_off)+",\"onValue\":"+std::to_string(on_value(k))+",\"unit\":"+q(k.slider.unit?k.slider.unit:"")+"}";
+    // What makes the shown choice do nothing, although it is stored: said on the row, never changed silently.
+    std::string note;
+    if(!dev&&st::waits_for_scene(k,value,effective()))note=st::kWaitsForScene;
+    else if(std::string(k.id)=="frame_generation"&&value>0&&scheduling_==Scheduling::Off)note=kSchedulingOff;
+    out+="],\"note\":"+q(note)+",\"min\":"+std::to_string(k.slider.min)+",\"max\":"+std::to_string(k.slider.max)+",\"step\":"+std::to_string(k.slider.step)+",\"hasOff\":"+b(k.slider.has_off)+",\"onValue\":"+std::to_string(on_value(k))+",\"unit\":"+q(k.slider.unit?k.slider.unit:"")+"}";
   }
   std::string gpu=inspection_.adapters.size()>1?"GPU not chosen":"GPU not detected",vram="Not detected",driver="Driver not detected";if(selected_>=0&&size_t(selected_)<inspection_.adapters.size()){auto& a=inspection_.adapters[selected_];gpu=a.gpu.name;driver=a.driver_version.empty()?"Driver not detected":a.driver_version;if(a.dedicated_bytes)vram=std::to_string(a.dedicated_bytes>>30)+" GiB";}
   auto fg=st::lookup(effective(),"fg");std::string fg_label=fg=="0"?"Off":fg=="2"?"2x":fg=="3"?"3x":fg=="4"?"4x":"Unknown";
@@ -370,7 +392,7 @@ std::string Bridge::state_json() const {
   out+="],\"gamePath\":"+q(game_path_)+",\"compatibility\":{\"gpu\":"+q(gpu)+",\"vram\":"+q(vram)+",\"memory\":"+q(compatibility_.memory_text)+",\"driver\":"+q(driver)+",\"warnings\":"+strings(warnings)+",\"details\":"+strings({compatibility_.hardware_text,compatibility_.driver_text,compatibility_.memory_text,compatibility_.adapter_text})+",\"selected\":"+std::to_string(selected_)+",\"adapters\":[";
   for(size_t i=0;i<inspection_.adapters.size();++i){if(i)out+=",";out+="{\"value\":"+std::to_string(i)+",\"label\":"+q(inspection_.adapters[i].gpu.name)+"}";}out+="]}";
   out+=",\"presetDescriptions\":[";for(int p=0;p<st::kPresetCount;++p){if(p)out+=",";out+=q(st::kPresetDesc[p]);}out+="]";
-  out+=",\"version\":"+q(version_)+",\"modStatus\":"+q(mod_status_);
+  out+=",\"version\":"+q(version_)+",\"modStatus\":"+q(mod_status_)+",\"installProblem\":"+q(install_problem_);
   out+=",\"shortcuts\":{";for(size_t i=0;i<kShortcutCount;++i){if(i)out+=",";out+=q(bg3::hotkeys::ids[i])+":"+q(state_.shortcuts[i]);}out+="}";
   // Defaults for the Hotkeys page's "Reset" line (the bridge resets; the page only shows them).
   out+=",\"shortcutDefaults\":{";for(size_t i=0;i<kShortcutCount;++i){if(i)out+=",";out+=q(bg3::hotkeys::ids[i])+":"+q(bg3::hotkeys::defaults[i]);}out+="}";

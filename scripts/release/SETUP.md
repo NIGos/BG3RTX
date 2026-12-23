@@ -105,8 +105,10 @@ transaction artifacts are retained for recovery; do not bulk-clean this tree or 
 
 Uninstall removes only manifest-owned program files. It keeps both INIs, reports, logs, unrelated
 files and original collision backups by default. Direct lifecycle calls also keep shader cache by default. `-RemoveSettings` opts into removing
-the two INIs. `-RemoveShaderCache` separately opts into deleting only files inside the standard
-per-user cache; it preflights the whole tree for links and prints its file count and byte size.
+the settings files (`bg3rtx_user.ini`, `bg3rtx_launcher.ini`, `bg3rtx_ui.ini`). `-RemoveShaderCache` separately opts into
+deleting only files inside the standard per-user cache, the settings window's browser data
+(`%LOCALAPPDATA%\BG3RTX\WebView2`) and the DLSS 5 file the launcher copied to `bin\sl` (only when its log
+names that very file); it preflights the whole tree for links and prints its file count and byte size.
 Cache removal is disposable cleanup after the program transaction, outside rollback. Reports
 are always retained, including reports stored elsewhere. No save folder is enumerated.
 Inno always requests shader-cache removal, matching the ZIP uninstaller. Its settings prompt

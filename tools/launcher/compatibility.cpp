@@ -1,15 +1,27 @@
 #include "compatibility.h"
 #include <sstream>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace launcher {
 int default_adapter(const GraphicsInspection& probe) {
   int best = -1, best_score = -1;
   bool tie = false;
+  // The same model twice (two equal cards, or one card listed twice) has the same abilities: nothing to choose.
+  auto same_model = [&](int a, int b) {
+    const auto &x = probe.adapters[a].gpu, &y = probe.adapters[b].gpu;
+    return x.device && x.vendor == y.vendor && x.device == y.device;
+  };
   for (int i = 0; i < int(probe.adapters.size()); ++i) {
     const auto& g = probe.adapters[i].gpu;
     const int score = (g.discrete ? 4 : 0) + (g.ray_query ? 2 : 0) + (g.vendor == 0x10DE ? 1 : 0);
     if (score > best_score) best = i, best_score = score, tie = false;
-    else if (score == best_score) tie = true;
+    else if (score == best_score && !same_model(best, i)) tie = true;
   }
   return tie ? -1 : best;
 }
@@ -62,8 +74,21 @@ Compatibility assess_compatibility(const GraphicsInspection& probe, int selected
   return c;
 }
 
+Scheduling scheduling_from(bool found, unsigned long mode) {
+  return !found ? Scheduling::Unknown : mode == 2 ? Scheduling::On : mode == 1 ? Scheduling::Off : Scheduling::Unknown;
+}
+
+Scheduling read_gpu_scheduling() {
+  DWORD mode = 0, size = sizeof mode;
+  const bool found = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode",
+                                  RRF_RT_REG_DWORD, nullptr, &mode, &size) == ERROR_SUCCESS;
+  return scheduling_from(found, mode);
+}
+
 std::string graphics_report(const GraphicsInspection& p) {
   std::ostringstream s;
+  const auto hags = read_gpu_scheduling();
+  s << "Hardware-accelerated GPU scheduling: " << (hags == Scheduling::On ? "on" : hags == Scheduling::Off ? "off" : "unknown") << '\n';
   if (!p.error.empty()) s << "Probe error: " << p.error << '\n';
   if (p.adapters.empty()) s << "No graphics adapter information available.\n";
   for (size_t i = 0; i < p.adapters.size(); ++i) {

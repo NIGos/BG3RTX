@@ -27,7 +27,8 @@ control is in [the settings guide](docs/USER_SETTINGS.md).
 
 - Windows 10 or 11, 64-bit.
 - An NVIDIA GeForce RTX card. **Tested only on RTX 5090.** Other RTX cards should work but are untested.
-  Frame Generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. AMD and Intel cards are not supported.
+  Frame Generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. It also needs Windows hardware-accelerated GPU
+  scheduling on (Settings > System > Display > Graphics; restart the PC). AMD and Intel cards are not supported.
 - An NVIDIA Game Ready driver. The test driver is 621.01: a reference, not a minimum.
 - Baldur's Gate 3 on Steam with the **Vulkan** renderer (`bin\bg3.exe`), tested with game version 4.1.1.7631656.
   GOG copies should work through **Choose folder…** in the launcher but are untested.
@@ -65,7 +66,7 @@ clear it by hand. Uninstalling never touches the game or your saves.
 | High | Adds foliage to the ray-traced scene, Full local light shadows, Standard reflections, Low-latency scene. |
 | Ultra | Two-ray indirect light, hidden roofs, interior light shadows, Rough reflections, water with refraction, Far (6 m) off-screen bounce light, hair shadows, depth of field and bloom smoothing. Rendered frame limit 58 fps. |
 
-All presets use Reflex On and, where the card supports it, Frame Generation 2x. Costs were measured on one RTX 5090
+Where the card supports it, all presets use Frame Generation 2x with Reflex On (Reflex works only with Frame Generation). Costs were measured on one RTX 5090
 and are not a frame-rate promise. There are no tested video memory recommendations for other cards: start with Low
 and raise settings step by step.
 

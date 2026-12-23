@@ -16,13 +16,18 @@ This is a beta. Expect bugs. Please report them (see "Reporting a bug").
 - Windows 10 or 11, 64-bit.
 - **NVIDIA GeForce RTX GPU.** BG3RTX is tested only on an RTX 5090. Other RTX cards should work
   but are untested. Ray Reconstruction supports RTX cards.
-  Frame generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50.
+  Frame generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. It also needs Windows
+  **hardware-accelerated GPU scheduling** on: Settings > System > Display > Graphics, then restart the PC.
+  Without it no frames are generated.
   AMD and Intel GPUs are not qualified for this beta.
 - An NVIDIA Game Ready driver. The recorded test driver is 621.01. Other versions are untested.
   This is a test reference, not a verified minimum driver version.
 - **Baldur's Gate 3 on Steam, Vulkan renderer** (`bin\bg3.exe`, not the DirectX 11 one). Tested with
   game version 4.1.1.7631656 (Patch 8, Hotfix 10). A new game patch can break BG3RTX until it is updated.
-  GOG copies should work through **Choose game folder…** in the launcher but are untested.
+  GOG copies should work through **Choose folder…** in the launcher but are untested.
+- An install folder whose name the game can read. If Windows shows letters there that are not part of your
+  Windows language (for example Cyrillic on an English PC), use a plain folder such as `C:\Games\BG3RTX`.
+  Setup and the launcher tell you.
 - Disk space for the extracted archive plus a growing shader cache in `%LOCALAPPDATA%\BG3RTX`.
   Long-session cache growth is not yet qualified.
 
@@ -57,9 +62,10 @@ are kept. Reinstalling is safe. Existing files replaced on the first install are
 `.bg3rtx_backup` until uninstall. Do not delete that folder.
 
 **Uninstall:** run **Uninstall.cmd** in the install folder. It removes every BG3RTX file, the Start menu
-entry and the shader cache. It restores files backed up before installation and keeps unrelated files.
+entry, the shader cache and the settings window's browser data. It restores files backed up before installation
+and keeps unrelated files and the hair styles you converted (`hair_grooms`).
 Close the game and settings window first. If you set the Steam launch option, clear it by hand.
-`powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepSettings` keeps your `bg3rtx_user.ini`.
+`powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepSettings` keeps your settings (`bg3rtx_user.ini` and `bg3rtx_launcher.ini`).
 Neither script changes the game, saves or registry. For a portable copy, remove its extracted folder
 and clear any Steam launch option; there is no installed Vulkan layer to unregister.
 
@@ -187,7 +193,7 @@ Double-click **Diagnostics.cmd** in the BG3RTX install folder (Windows PowerShel
 with Windows). It creates one timestamped `BG3RTX-diagnostics-*.zip` in that folder and prints its
 contents and size. No save is included by default. It first asks "Include my latest save (helps
 reproduce the problem; contains your character and progress)?"; answer Y to add the newest save of
-`%LOCALAPPDATA%Larian StudiosBaldur's Gate 3PlayerProfiles<profile>SavegamesStory` (by last write)
+`%LOCALAPPDATA%\Larian Studios\Baldur's Gate 3\PlayerProfiles\<profile>\Savegames\Story` (by last write)
 and its `.webp` thumbnail under `saves/<save folder>/`, up to 200 MB (a bigger save is left out and named
 in `CONTENTS.txt`). `-IncludeLatestSave` does the same without the question. To choose one optional save in a file dialog,
 run `Diagnostics.cmd -IncludeSave`; cancel or answer No to keep it out. The dialog shows the save's

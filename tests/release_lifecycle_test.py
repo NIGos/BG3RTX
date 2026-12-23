@@ -136,7 +136,24 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(self.snapshot()), 4)
         self.assertTrue(cache.exists())
         self.run_action('Install')
+        # Run-time files of the launcher: window state, browser data, its logged copy of the player's DLSS 5 file.
+        (self.dst / 'bg3rtx_ui.ini').write_bytes(b'state')
+        browser = self.local / 'BG3RTX/WebView2/EBWebView/x.bin'
+        browser.parent.mkdir(parents=True)
+        browser.write_bytes(b'x')
+        staged = self.dst / 'bin/sl/nvngx_dlssnr.dll'
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        log = self.dst / 'bg3rtx.dlss5-runtime.log'
+        log.write_text('DLSS5 staged byte-identical source=a destination=b sha256=' + hashlib.sha256(b'staged').hexdigest())
+        staged.write_bytes(b'put here by hand')
+        self.run_action('Uninstall', '-RemoveShaderCache')
+        self.assertTrue(staged.exists() and (self.dst / 'bg3rtx_ui.ini').exists())
+        self.assertFalse(browser.exists())
+        self.run_action('Install')
+        staged.write_bytes(b'staged')
         self.run_action('Uninstall', '-RemoveSettings', '-RemoveShaderCache')
+        self.assertFalse(staged.exists() or (self.dst / 'bg3rtx_ui.ini').exists())
+        log.unlink()
         self.assertFalse(cache.exists())
         self.assertEqual(len(self.snapshot()), 2)
 

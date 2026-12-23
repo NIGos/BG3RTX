@@ -73,9 +73,11 @@ std::string env(const wchar_t* key) {
 void replace_ci(std::string& s, const std::string& from, const char* to) {
   if (from.empty()) return;
   auto lower = [](std::string x) { for (auto& c : x) c = char(std::tolower(static_cast<unsigned char>(c))); return x; };
-  size_t pos = 0;
-  auto f = lower(from);
-  while ((pos = lower(s).find(f, pos)) != s.npos) { s.replace(pos, from.size(), to); pos += strlen(to); }
+  const std::string f = lower(from), low = lower(s);
+  std::string out;
+  size_t pos = 0, hit;
+  while ((hit = low.find(f, pos)) != low.npos) { out.append(s, pos, hit - pos); out += to; pos = hit + from.size(); }
+  if (pos) { out.append(s, pos); s = std::move(out); }
 }
 uint32_t crc(const std::string& s) {
   uint32_t c = ~0u;
@@ -158,14 +160,16 @@ bool find_latest_save(const fs::path& profiles, LatestSave& out) {
   return found;
 }
 
-std::string redact_text(std::string text, const fs::path& root) {
-  // Longest known paths first; also redact slash and JSON-escaped spellings.
-  for (auto p : {utf8(root.wstring()), env(L"USERPROFILE"), env(L"LOCALAPPDATA"), env(L"APPDATA")}) {
-    replace_ci(text, p, "[LOCAL_PATH]");
-    std::string slash = p; std::replace(slash.begin(), slash.end(), '\\', '/'); replace_ci(text, slash, "[LOCAL_PATH]");
-    std::string escaped; for (char c : p) { escaped += c; if (c == '\\') escaped += c; }
-    replace_ci(text, escaped, "[LOCAL_PATH]");
-  }
+namespace {
+// Every pattern of redact_lines() needs one of these words: keep both lists together.
+bool may_hold_private(std::string line) {
+  for (auto& c : line) c = char(std::tolower(static_cast<unsigned char>(c)));
+  for (const char* word : {"users", "documents and settings", "key", "token", "secret", "passw", "bearer", "://", "sk-", "ghp_", "gho_",
+                           "ghu_", "ghs_", "ghr_", "akia", "command", "environment"})
+    if (line.find(word) != line.npos) return true;
+  return false;
+}
+std::string redact_lines(std::string text) {
   using R = std::regex;
   const auto ic = R::icase;
   text = std::regex_replace(text, R(R"(([a-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+)[^\\/\r\n"']+)", ic), "$1[USER]");
@@ -176,6 +180,32 @@ std::string redact_text(std::string text, const fs::path& root) {
   // Environment/command lines are not useful report inputs; drop whole lines.
   text = std::regex_replace(text, R(R"((^|\n)[^\r\n]*(?:command.?line|environment\s*[:=])[^\r\n]*)", ic), "$1[OMITTED environment/command line]");
   return text;
+}
+}  // namespace
+
+std::string redact_text(std::string text, const fs::path& root) {
+  // Longest known paths first; also redact slash and JSON-escaped spellings.
+  for (auto p : {utf8(root.wstring()), env(L"USERPROFILE"), env(L"LOCALAPPDATA"), env(L"APPDATA")}) {
+    replace_ci(text, p, "[LOCAL_PATH]");
+    std::string slash = p; std::replace(slash.begin(), slash.end(), '\\', '/'); replace_ci(text, slash, "[LOCAL_PATH]");
+    std::string escaped; for (char c : p) { escaped += c; if (c == '\\') escaped += c; }
+    replace_ci(text, escaped, "[LOCAL_PATH]");
+  }
+  // std::regex takes minutes on a log of a few MB: it only sees the lines that can match, each with the next line of
+  // text (a value may follow its name there).
+  std::string out; out.reserve(text.size());
+  std::string part; bool wants_value = false;
+  auto flush = [&] { if (!part.empty()) { out += redact_lines(std::move(part)); part.clear(); } };
+  for (size_t at = 0; at < text.size();) {
+    const size_t nl = text.find('\n', at), end = nl == text.npos ? text.size() : nl + 1;
+    const std::string line = text.substr(at, end - at);
+    at = end;
+    const bool hot = may_hold_private(line), blank = line.find_first_not_of(" \t\r\n\v\f:=\"'") == line.npos;
+    if (hot || wants_value) { part += line; wants_value = hot || blank; }
+    else { flush(); out += line; }
+  }
+  flush();
+  return out;
 }
 
 Snapshot prepare_report(const Request& r, Progress cb) {
@@ -247,22 +277,38 @@ Snapshot prepare_report(const Request& r, Progress cb) {
       note(label + ": unsafe input skipped"); continue;
     }
     uint64_t size = (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
-    if (size > r.max_file_bytes) { note(label + ": oversized; omitted rather than truncate credentials"); continue; }
+    // A long session's log keeps its start (device, settings) and its end (the problem), cut at whole lines so the
+    // line-based redaction still sees every credential it keeps. Settings files are never cut.
+    const bool is_log = i < 2 || i >= 5, cut = size > r.max_file_bytes && is_log;
+    if (size > r.max_file_bytes && !cut) { note(label + ": oversized; omitted rather than truncate credentials"); continue; }
+    const uint64_t whole = size, head = cut ? r.max_file_bytes / 4 : 0;
+    if (cut) size = r.max_file_bytes;
     std::string text; text.reserve(size_t(size));
     bool ok = true;
     for (uint64_t read = 0; read < size;) {
       if (cancelled(cb, i, inputs.size())) { out = {}; out.status = Status::Cancelled; out.message = "Report cancelled. No files saved."; return out; }
       char b[65536]; DWORD got = 0;
-      if (!ReadFile(f.h, b, DWORD(std::min<uint64_t>(sizeof(b), size - read)), &got, nullptr)) { ok = false; break; }
+      LARGE_INTEGER to{}; to.QuadPart = LONGLONG(whole - (size - head));
+      if (cut && read == head && !SetFilePointerEx(f.h, to, nullptr, FILE_BEGIN)) { ok = false; break; }
+      const uint64_t stop = cut && read < head ? head : size;
+      if (!ReadFile(f.h, b, DWORD(std::min<uint64_t>(sizeof(b), stop - read)), &got, nullptr)) { ok = false; break; }
       if (!got) break;
       text.append(b, got); read += got;
     }
     if (!ok || text.size() != size) { note(label + ": read failed or file changed; omitted"); continue; }
+    if (cut) {
+      const size_t first_end = size_t(head) ? text.rfind('\n', size_t(head) - 1) : std::string::npos, last_start = text.find('\n', size_t(head));
+      const std::string first = first_end == std::string::npos ? "" : text.substr(0, first_end + 1);
+      const std::string last = last_start == std::string::npos ? "" : text.substr(last_start + 1);
+      if (first.empty() && last.empty()) { note(label + ": oversized and without line breaks; omitted"); continue; }
+      text = first + "[... " + std::to_string((whole - first.size() - last.size()) / 1024) + " KB of this log left out here ...]\n" + last;
+    }
     if (text.find('\0') != text.npos) { note(label + ": binary/unsupported text encoding; omitted"); continue; }
     if (!text.empty() && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0)) {
       note(label + ": invalid UTF-8; omitted"); continue;
     }
     std::string info_text = "Snapshot last-write UTC: " + stamp(info.ftLastWriteTime);
+    if (cut) info_text += "; start and end of a " + megabytes(whole) + " log";
     FILETIME now{}; GetSystemTimeAsFileTime(&now);
     ULARGE_INTEGER t{}, today{}; t.LowPart = info.ftLastWriteTime.dwLowDateTime; t.HighPart = info.ftLastWriteTime.dwHighDateTime;
     today.LowPart = now.dwLowDateTime; today.HighPart = now.dwHighDateTime;

@@ -120,6 +120,46 @@ var
   Applied, Completed: Boolean;
   RemoveSettings: Boolean;
 
+function GetACP: Cardinal; external 'GetACP@kernel32.dll stdcall';
+function WideCharToMultiByte(CodePage, Flags: Cardinal; Wide: String; WideLength: Integer; Ansi: AnsiString;
+  AnsiLength: Integer; DefaultChar: Cardinal; var Lost: Integer): Integer;
+  external 'WideCharToMultiByte@kernel32.dll stdcall';
+
+{ The game opens files through the ANSI code page of Windows. True when that code page holds every letter. }
+function GameCanRead(Text: String): Boolean;
+var Buffer: AnsiString; Lost: Integer;
+begin
+  Result := True;
+  if (Text = '') or (GetACP = 65001) then exit;
+  Buffer := StringOfChar(' ', Length(Text) * 4 + 4);
+  Lost := 0;
+  { $400 = WC_NO_BEST_FIT_CHARS }
+  Result := (WideCharToMultiByte(GetACP, $400, Text, Length(Text), Buffer, Length(Buffer), 0, Lost) > 0) and (Lost = 0);
+end;
+
+{ The part of the folder that exists may be read through its short 8.3 name, as BG3RTX itself does. }
+function InstallFolderReadable(Dir: String): Boolean;
+var Existing, Rest: String;
+begin
+  Existing := RemoveBackslashUnlessRoot(Dir);
+  Rest := '';
+  while (Existing <> '') and not DirExists(Existing) and (ExtractFileDir(Existing) <> Existing) do begin
+    Rest := '\' + ExtractFileName(Existing) + Rest;
+    Existing := ExtractFileDir(Existing);
+  end;
+  Result := GameCanRead(Rest) and (GameCanRead(Existing) or GameCanRead(GetShortName(Existing)));
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpSelectDir) and not InstallFolderReadable(WizardDirValue) then begin
+    Log('The install folder has characters outside the Windows ANSI code page: the game cannot read it.');
+    if not WizardSilent then
+      Result := MsgBox('The game cannot read this folder name on this PC, so BG3RTX would not work there. Choose a folder with plain letters, for example C:\Games\BG3RTX.' + #13#10#13#10 + 'Choose another folder?', mbError, MB_YESNO) <> IDYES;
+  end;
+end;
+
 procedure LifecycleStatus(Text: String);
 begin
   Log(Text);

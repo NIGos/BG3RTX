@@ -30,6 +30,43 @@ std::string narrow(const std::wstring& w) {
   return s;
 }
 
+bool ansi_exact(const std::wstring& path, unsigned codepage, std::string* out) {
+  if (codepage == CP_ACP) codepage = GetACP();
+  if (path.empty()) return false;
+  const bool utf8 = codepage == CP_UTF8;   // the "UTF-8 for worldwide language support" setting: takes no such flags
+  BOOL lost = FALSE;
+  const int n = WideCharToMultiByte(codepage, utf8 ? 0 : WC_NO_BEST_FIT_CHARS, path.data(), int(path.size()), nullptr, 0, nullptr, nullptr);
+  std::string s(size_t(std::max(n, 0)), '\0');
+  if (n <= 0 || !WideCharToMultiByte(codepage, utf8 ? 0 : WC_NO_BEST_FIT_CHARS, path.data(), int(path.size()), s.data(), n, nullptr,
+                                     utf8 ? nullptr : &lost) || lost) return false;
+  if (out) *out = s;
+  return true;
+}
+
+std::string ansi_path(const std::wstring& path) {
+  std::string out;
+  if (ansi_exact(path, CP_ACP, &out)) return out;
+  wchar_t shorter[MAX_PATH] = {};
+  const DWORD n = GetShortPathNameW(path.c_str(), shorter, MAX_PATH);
+  return n && n < MAX_PATH && ansi_exact(shorter, CP_ACP, &out) ? out : std::string();
+}
+
+std::string install_path_problem(const std::string& root_ansi, const std::string& cache_ansi) {
+  if (root_ansi.empty())
+    return "BG3RTX cannot work from its current folder: the folder name has characters that the game cannot read on this PC. "
+           "Install it to a folder with plain letters, for example C:\\Games\\BG3RTX, and start it from there.";
+  if (cache_ansi.empty())
+    return "Your Windows user folder has characters that the game cannot read on this PC, so prepared shaders cannot be kept: "
+           "each game start takes longer. Everything else works.";
+  return {};
+}
+
+std::string install_path_problem() {
+  wchar_t local[MAX_PATH] = {};
+  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+  return install_path_problem(ansi_path(root_dir()), n && n < MAX_PATH ? ansi_path(local) : std::string("unset"));
+}
+
 bool read_file(const std::wstring& path, std::string& out) {
   out.clear();
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -369,6 +406,30 @@ bool save_state(State& s, std::wstring* err) {
   return true;
 }
 
+void GpuLowering::apply(State& s) {
+  for (auto& [i, v] : changed)
+    if (s.values[i] == v.second) s.values[i] = v.first;
+  changed.clear();
+  if (!s.have_gpu) return;
+  const std::vector<int> before = s.values;
+  for (int i : st::lower_unsupported(s.values, s.caps)) changed[i] = {before[i], s.values[i]};
+}
+
+bool complete_for_launch(State& s, std::vector<std::string>* changes) {
+  st::Map raw;
+  st::apply_layer(raw, s.base);
+  st::apply_layer(raw, s.user);
+  // Hidden and hand-edited keys stay as the file has them, as in the window.
+  s.values = st::presentation_values(raw, st::dev_mode(st::lookup(raw, "dev")), st::map_int(raw, "experimental_options", 0) == 1);
+  GpuLowering low;
+  low.apply(s);
+  if (changes)
+    for (auto& [i, v] : low.changed)
+      changes->push_back(std::string(st::kKnobs[i].label) + ": " + st::kKnobs[i].choices[v.first].label + " -> " +
+                         st::kKnobs[i].choices[v.second].label);
+  return !low.changed.empty() || !s.user.count("preset");
+}
+
 int effective_fg(const State& s) {
   st::Map raw;
   st::apply_layer(raw, s.base);
@@ -423,6 +484,7 @@ std::wstring guard_game_upscaler(const State& s) {
   st::apply_layer(raw, s.user);
   if (std::atoi(st::lookup(raw, "game_dlss_guard").c_str()) != 1) return {};
   if (std::atoi(st::lookup(raw, "rr").c_str()) != 1) return {};
+  if (s.have_gpu && !(s.caps & st::kCapDlss)) return {};   // DLSS cannot run here: keep the player's FSR or XeSS
   wchar_t local[MAX_PATH] = {};
   DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
   if (!n || n >= MAX_PATH) return {};

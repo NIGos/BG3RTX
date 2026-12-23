@@ -26,14 +26,21 @@
 using namespace launcher;
 namespace st = bg3::settings;
 
+static std::wstring st_lower(std::wstring s) {
+  CharLowerBuffW(s.data(), DWORD(s.size()));
+  return s;
+}
+
 // ---- command line output ----
 
 static std::wstring g_out;
 static std::wstring g_out_file;
+static bool g_show = false;   // a start that worked but has something the player must read
 
 static void emit(const std::wstring& s) { g_out += s; }
 
-static void flush_output() {
+// `quiet`: no message box without a console (a start through Steam that worked shows no window).
+static void flush_output(bool quiet = false) {
   if (g_out.empty()) return;
   std::string utf8 = narrow(g_out);
   if (!g_out_file.empty()) {
@@ -45,6 +52,7 @@ static void flush_output() {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) h = GetStdHandle(STD_OUTPUT_HANDLE);
   }
   if (!h || h == INVALID_HANDLE_VALUE) {
+    if (quiet) return;
     MessageBoxW(nullptr, g_out.c_str(), L"BG3RTX", MB_OK);
     return;
   }
@@ -77,6 +85,41 @@ static std::wstring gpu_line(const State& s, const std::wstring& err) {
 // ======================================================================
 // Command line
 // ======================================================================
+
+// One settings window per install folder: two would write their own copy of the settings over each other. True when
+// another one is open and now in front. The mutex lives until this process ends.
+static bool show_open_window() {
+  const std::wstring name = L"Local\\BG3RTX.Launcher." + std::to_wstring(std::hash<std::wstring>{}(st_lower(root_dir())));
+  HANDLE owner = CreateMutexW(nullptr, FALSE, name.c_str());
+  if (!owner || GetLastError() != ERROR_ALREADY_EXISTS) return false;   // ours: kept open on purpose
+  auto image = [](DWORD pid) {
+    wchar_t path[1024] = {};
+    DWORD n = 1024;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p || !QueryFullProcessImageNameW(p, 0, path, &n)) path[0] = 0;
+    if (p) CloseHandle(p);
+    return st_lower(path);
+  };
+  struct Find { std::wstring exe; decltype(image)* image; HWND found; } find{image(GetCurrentProcessId()), &image, nullptr};
+  for (int i = 0; i < 30 && !find.found; ++i) {   // it may still be starting: up to 3 s
+    if (i) Sleep(100);
+    EnumWindows([](HWND w, LPARAM l) -> BOOL {
+      auto& f = *reinterpret_cast<Find*>(l);
+      wchar_t cls[64] = {};
+      GetClassNameW(w, cls, 64);
+      DWORD pid = 0;
+      GetWindowThreadProcessId(w, &pid);
+      if ((wcscmp(cls, L"BG3RTX.WebView") && wcscmp(cls, L"BG3RTXLauncher")) || !IsWindowVisible(w) || pid == GetCurrentProcessId() ||
+          (*f.image)(pid) != f.exe) return TRUE;
+      f.found = w;
+      return FALSE;
+    }, reinterpret_cast<LPARAM>(&find));
+  }
+  if (!find.found) return false;   // closing or stuck: open normally
+  if (IsIconic(find.found)) ShowWindow(find.found, SW_RESTORE);
+  SetForegroundWindow(find.found);
+  return true;
+}
 
 static bool ends_with_exe(const std::wstring& a) {
   return a.size() > 4 && _wcsicmp(a.c_str() + a.size() - 4, L".exe") == 0;
@@ -144,6 +187,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
   if (report && (do_launch || detect || dump || !preset.empty() || !g_screenshot.empty())) return 2;
   if (!do_launch && !detect && !dump && preset.empty()) {
+    if (!report && !g_no_game && g_screenshot.empty() && show_open_window()) return 0;
     if (!native) {
       int result = launcher::web::run(inst, game_dir, report, g_no_game, g_screenshot,
                                      g_review_width ? g_review_width : 1180, g_review,
@@ -203,6 +247,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       } else {
         DWORD pid = 0;
         if (game_launch) {
+          const GraphicsInspection probe = inspect_graphics();
+          const int adapter = default_adapter(probe);
+          s.have_gpu = adapter >= 0;
+          if (s.have_gpu) { s.gpu = probe.adapters[adapter].gpu; s.caps = st::gpu_caps(s.gpu); }
+          std::vector<std::string> lowered;
+          if (s.settings_readable && complete_for_launch(s, &lowered)) {
+            std::wstring save_err;
+            // A file that cannot be written never stops the game: it starts with what is on disk.
+            if (!save_state(s, &save_err)) emit(L"settings not completed: " + save_err + L"\n");
+            else for (auto& line : lowered) emit(L"lowered for this GPU: " + widen(line) + L"\n");
+          }
+          p = make_plan(game_dir, exe, game_args, clean, effective_fg(s));
+          // The game would start without the mod: said, not only written to a console nobody sees.
+          if (ansi_path(root_dir()).empty()) { emit(widen(install_path_problem()) + L"\n"); g_show = true; }
           std::wstring runtime_note;
           if (!launcher::dlss5::stage(s, game_dir, runtime_note, err)) {
             emit(L"error: " + err + L"\n"); rc = 1; flush_output(); return rc;
@@ -216,6 +274,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       }
     }
   }
-  flush_output();
+  flush_output(do_launch && !dry && rc == 0 && !g_show);
   return rc;
 }

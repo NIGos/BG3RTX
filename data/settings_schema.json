@@ -97,7 +97,7 @@
      "description": "Adds generated frames between rendered frames for smoother motion.",
      "apply": "restart", "apply_note": "Restart when turning Frame Generation on or off; multiplier changes apply after saving", "advanced": false, "experimental": false, "developer": false,
      "category": "Performance", "summary": "Adds generated frames between rendered frames for smoother motion.",
-     "details": "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Generated frames make motion smoother but do not raise the rendered frame rate.",
+     "details": "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Windows must have hardware-accelerated GPU scheduling on (Settings > System > Display > Graphics); without it no frames are generated. Generated frames make motion smoother but do not raise the rendered frame rate.",
      "cost": {"status": "Unknown", "gpu": "Unknown", "vram": "Unknown", "provenance": "No qualified measurement available."},
      "required_on": {},
      "required_from_choice": {},
@@ -132,7 +132,7 @@
      "description": "Reduces the delay between your input and the image on screen.",
      "apply": "live", "apply_note": "", "advanced": true, "experimental": false, "developer": false,
      "category": "Performance", "summary": "Reduces the delay between your input and the image on screen.",
-     "details": "Frame Generation needs On or On + Boost.",
+     "details": "Works only while Frame Generation is on, and Frame Generation needs On or On + Boost.",
      "cost": {"status": "Unknown", "gpu": "Unknown", "vram": "Unknown", "provenance": "No qualified measurement available."},
      "required_on": {},
      "required_from_choice": {},
@@ -408,7 +408,7 @@
      "preset_values": {"low": 0, "medium": 0, "high": 1, "ultra": 1},
      "kind": "choice", "choices": [
        {"id": "off", "label": "Off", "apply": "live", "caps": [], "keys": {"rt_hair_mv_card": "0"}, "needs": {}, "migrate_from": [], "developer": false, "maturity": "qualified"},
-       {"id": "on", "label": "On", "apply": "restart", "caps": ["ray_query", "linear_swept_spheres"], "keys": {"rt_hair_mv_card": "2"}, "needs": {}, "migrate_from": [], "developer": false, "maturity": "qualified"}
+       {"id": "on", "label": "On", "apply": "restart", "caps": ["ray_query"], "keys": {"rt_hair_mv_card": "2"}, "needs": {}, "migrate_from": [], "developer": false, "maturity": "qualified"}
      ]},
     {"id": "exp_hair_fibre", "label": "Physical strand shading",
      "description": "Experimental: gives on-screen hair brighter, warmer shading.",

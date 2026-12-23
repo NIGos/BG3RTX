@@ -482,8 +482,9 @@ int main(int argc,char** argv){
   launcher::GraphicsInspection hybrid;hybrid.adapters.resize(2);hybrid.adapters[0].gpu.name="AMD Radeon(TM) Graphics";hybrid.adapters[0].gpu.vendor=0x1002;hybrid.adapters[0].gpu.ray_query=true;
   hybrid.adapters[1].gpu.name="NVIDIA GeForce RTX 5090";hybrid.adapters[1].gpu.vendor=0x10DE;hybrid.adapters[1].gpu.discrete=hybrid.adapters[1].gpu.ray_query=true;
   check(launcher::default_adapter(hybrid)==1);db.set_compatibility(hybrid);check(dependencies.have_gpu&&dependencies.gpu.name=="NVIDIA GeForce RTX 5090");check(db.state_json().find("\"selected\":1")!=std::string::npos);
-  // Two equal discrete RTX cards stay a user choice; one adapter is always taken.
+  // Two different equal-ranked cards stay a user choice; the same model twice has nothing to choose.
   launcher::GraphicsInspection twin;twin.adapters.resize(2);for(auto& a:twin.adapters){a.gpu.vendor=0x10DE;a.gpu.discrete=a.gpu.ray_query=true;}check(launcher::default_adapter(twin)==-1);
+  twin.adapters[0].gpu.device=twin.adapters[1].gpu.device=0x2704;check(launcher::default_adapter(twin)==0);twin.adapters[1].gpu.device=0x2206;check(launcher::default_adapter(twin)==-1);
   launcher::GraphicsInspection single;single.adapters.resize(1);check(launcher::default_adapter(single)==0);check(launcher::default_adapter(launcher::GraphicsInspection{})==-1);
   if(hidden_choice<0)return 2;dependencies.values[hidden_choice]=3;launcher::web::Bridge legacy(dependencies);check(dependencies.values[hidden_choice]==-1);
   launcher::State pending;pending.caps=~0u;pending.preset=st::kHigh;
@@ -559,10 +560,10 @@ int main(int argc,char** argv){
     auto text=hb.state_json();
     const char* reason=missing==st::kCapLinearSweptSpheres?"linear swept spheres":missing==st::kCapShaderInt64?"shaderInt64":missing==st::kCapFragmentStores?"fragmentStoresAndAtomics":missing==st::kCapHairGrooms?"local hair groom files":"hardware ray queries";
     check(text.find(reason)!=std::string::npos);
-    // A file that already has it on: Play neither writes nor launches, and says why.
+    // A file that already has it on never stops Play (here no GPU is known, so nothing is lowered either).
     hair.values[st::knob_index(primary.id)]=1;hb.set_can_play(true);
-    check(hb.handle("{\"type\":\"play\"}").find("The game was not started.")!=std::string::npos);
-    check(calls==0);
+    check(hb.handle("{\"type\":\"play\"}").find("Game started.")==std::string::npos&&hb.state_json().find("The game could not start")!=std::string::npos);   // no play hook: it got as far as the launch
+    check(calls==1&&hair.values[st::knob_index(primary.id)]==1);
   }
   launcher::State hair;hair.caps=~0u;hair.base=st::code_defaults();hair.base["dev"]="1";hair.base["sharc_device"]="0";hair.values=st::preset_values(st::kUltra);
   hair.values[st::knob_index(primary.id)]=1;st::KVList startup;
@@ -572,6 +573,90 @@ int main(int argc,char** argv){
   hb.set_can_play(true);auto hair_preview=hb.handle("{\"type\":\"play\"}");
   check(hair_preview.find("64-bit shader integers at startup")!=std::string::npos&&hair_preview.find("Settings completed before Play")!=std::string::npos);
   check(std::find(startup.begin(),startup.end(),std::make_pair(std::string("sharc_device"),std::string("1")))!=startup.end());
+  // Hunt 3 P1: Play is never refused for a value the player did not choose. Real package defaults and old files x GPUs.
+  {
+    auto read=[](const char* name){std::ifstream in(std::string(BG3RTX_SOURCE_DIR)+name,std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
+    const std::string package=read("/bg3rtx.ini")+"\n"+read("/data/release.ini");
+    auto gpu=[](unsigned vendor,unsigned device,const char* name,bool omm,bool lss){launcher::GraphicsAdapter a;a.gpu={vendor,device,name,true,true,omm,lss,true,true,false};return a;};
+    using Probe=launcher::GraphicsInspection;Probe unknown;unknown.error="probe failed";
+    const std::vector<std::pair<std::string,Probe>> gpus={
+      {"2080",{{gpu(0x10DE,0x1E87,"NVIDIA GeForce RTX 2080",true,false)},""}},{"3080",{{gpu(0x10DE,0x2206,"NVIDIA GeForce RTX 3080",true,false)},""}},
+      {"4080",{{gpu(0x10DE,0x2704,"NVIDIA GeForce RTX 4080",true,false)},""}},{"5080",{{gpu(0x10DE,0x2C02,"NVIDIA GeForce RTX 5080",true,true)},""}},
+      {"amd",{{gpu(0x1002,0x744C,"AMD Radeon RX 7900 XTX",false,false)},""}},{"intel",{{gpu(0x8086,0x56A0,"Intel(R) Arc(TM) A770 Graphics",false,false)},""}},
+      {"unknown",unknown},{"twins",{{gpu(0x10DE,0x2206,"NVIDIA GeForce RTX 3080",true,false),gpu(0x10DE,0x2206,"NVIDIA GeForce RTX 3080",true,false)},""}},
+      {"tie",{{gpu(0x10DE,0x2206,"NVIDIA GeForce RTX 3080",true,false),gpu(0x10DE,0x2704,"NVIDIA GeForce RTX 4080",true,false)},""}}};
+    const std::string custom="gi_strength=0.8\nls_strength=0.8\nrf_strength=0.8\n# mine\nmy_key=7\n";
+    std::vector<std::pair<std::string,std::string>> files={{"fresh",""}};
+    for(std::string p:{"low","medium","high","ultra"}){
+      files.push_back({"094-"+p,"preset="+p+"\n"+custom});                                     // 0.9.4 and 0.9.5: no motion stability, no Low-latency scene
+      files.push_back({"095-"+p,"preset="+p+"\nfg=0\nrt_hair_groom_primary=1\n"+custom});       // 0.9.5: FG off, RTX Hair on with its old key only
+      files.push_back({"096-"+p,"preset="+p+"\nrt_hair_mv_card=0\nfg=3\nexperimental_options=1\n"+custom});
+    }
+    for(auto& [gname,probe]:gpus)for(auto& [fname,text]:files){
+      auto make=[&](launcher::State& s){s.base_text=package;s.user_text=text;s.base=st::parse_ini(package);s.user=st::parse_ini(text);
+        st::Map raw;st::apply_layer(raw,s.base);st::apply_layer(raw,s.user);s.values=st::knob_values(raw);
+        int p=text.empty()?-1:st::preset_from_id(s.user["preset"]);s.preset=p<0?st::kHigh:p;s.loaded=s.values;};
+      launcher::State s;make(s);int writes=0,starts=0;std::string file=text;launcher::web::Hooks hooks;
+      hooks.save=[&](launcher::State& c,const st::KVList& keys,std::string&){++writes;auto forced=launcher::forced_keys(c);forced.insert(forced.end(),keys.begin(),keys.end());
+        file=st::render_user_ini(c.user_text,c.preset,c.values,forced,false,&c.loaded);c.user_text=file;c.user=st::parse_ini(file);c.loaded=c.values;return true;};
+      hooks.play=[&](std::string&){++starts;return true;};
+      launcher::web::Bridge bridge(s,hooks);const auto loaded=s.values;bridge.set_compatibility(probe);bridge.set_can_play(true);
+      const bool known=s.have_gpu;auto bad=[&](const char* what){++failed;std::printf("FAIL P1 %s: %s / %s\n",what,gname.c_str(),fname.c_str());};
+      ++checks;if(known!=(gname!="unknown"&&gname!="tie"))bad("adapter");
+      // Named when something is lowered, nothing else touched, nothing raised.
+      const auto page=bridge.state_json();bool any=false;for(int i=0;i<st::kKnobCount;++i){if(s.values[i]==loaded[i])continue;any=true;if(!known||s.values[i]>loaded[i])bad("raised");
+        if(page.find(st::kKnobs[i].label+std::string(": "))==std::string::npos)bad("not named");}
+      ++checks;if(any!=(page.find("Lowered to what this GPU can run")!=std::string::npos))bad("notice");
+      if(known)for(int i=0;i<st::kKnobCount;++i){++checks;if(!st::choice_supported(st::kKnobs[i],s.values[i],s.caps))bad("unsupported left");}
+      ++checks;if(writes)bad("written before Play");
+      // Every visible option can be turned Off, each from a fresh window.
+      if(fname=="fresh"||fname=="095-high"||fname=="094-ultra")for(int i=0;i<st::kKnobCount;++i){auto& k=st::kKnobs[i];if(!st::knob_visible(k,false)||k.kind!=st::Kind::Choice||loaded[i]<=0||!st::choice_visible(k,0,false))continue;
+        launcher::State t;make(t);launcher::web::Bridge tb(t,launcher::web::Hooks{});tb.set_compatibility(probe);
+        tb.handle("{\"type\":\"set\",\"id\":\""+std::string(k.id)+"\",\"value\":0}");++checks;if(t.values[i]!=0)bad(k.id);}
+      const auto shown=s.values;bridge.handle("{\"type\":\"play\"}");
+      ++checks;if(starts!=1)bad("Play refused");
+      // The file now gives exactly what the page showed (or more prerequisites), and keeps the player's own lines.
+      ++checks;if((any||text.empty())&&writes!=1)bad("not written");
+      if(writes){st::Map after=s.base;st::apply_layer(after,st::parse_ini(file));auto v=st::presentation_values(after,false,fname.rfind("096",0)==0);
+        for(int i=0;i<st::kKnobCount;++i){++checks;if(shown[i]>=0&&v[i]!=s.values[i])bad(st::kKnobs[i].id);if(known&&v[i]>0&&!st::choice_supported(st::kKnobs[i],v[i],s.caps))bad("unsupported written");}
+        ++checks;if(!text.empty()&&(file.find("my_key=7")==std::string::npos||!st::same_value(st::lookup(after,"gi_strength"),"0.8")))bad("custom lost");}
+      // The next window has nothing left to lower.
+      launcher::State again;again.base=s.base;again.user=st::parse_ini(file);again.user_text=file;st::Map raw;st::apply_layer(raw,again.base);st::apply_layer(raw,again.user);again.values=st::knob_values(raw);
+      launcher::web::Bridge ab2(again,launcher::web::Hooks{});ab2.set_compatibility(probe);++checks;if(ab2.state_json().find("Lowered to what")!=std::string::npos)bad("lowered twice");
+      // --launch: the same rule without a window.
+      launcher::State l;make(l);if(known){l.have_gpu=true;l.gpu=probe.adapters[0].gpu;l.caps=st::gpu_caps(l.gpu);}std::vector<std::string> names;
+      const bool write=launcher::complete_for_launch(l,&names);++checks;if(write!=(any||text.empty())||l.values!=shown||names.empty()==any)bad("--launch");
+    }
+    // Choosing the other GPU of a tie restores what the first one lowered.
+    launcher::State s;s.base=st::parse_ini(package);st::Map raw;st::apply_layer(raw,s.base);s.values=st::knob_values(raw);
+    launcher::web::Bridge bridge(s,launcher::web::Hooks{});const int fg=st::knob_index("frame_generation");
+    bridge.set_compatibility(gpus.back().second);check(s.values[fg]==1);
+    bridge.handle("{\"type\":\"adapter\",\"value\":0}");check(s.values[fg]==0);
+    bridge.handle("{\"type\":\"adapter\",\"value\":1}");check(s.values[fg]==1&&bridge.state_json().find("Lowered to what")==std::string::npos);
+  }
+  // Rows say when a stored choice does nothing: no ray-traced scene (Low), or Windows GPU scheduling off.
+  {
+    auto row=[](const std::string& json,const char* id){auto at=json.find("\"id\":\""+std::string(id)+"\"");at=json.find("\"note\":\"",at);return json.substr(at+8,json.find("\",\"min\"",at)-at-8);};
+    for(const char* id:{"exp_water","exp_hair_groom_primary","scene_handout","exp_native_coverage","rt_geometry"})for(int p=0;p<st::kPresetCount;++p){
+      launcher::State s;s.caps=~0u;s.base=st::code_defaults();s.base["dev"]="0";s.preset=p;s.values=st::preset_values(p);launcher::web::Bridge bridge(s,launcher::web::Hooks{});
+      check(row(bridge.state_json(),"exp_water").empty());
+      bridge.handle("{\"type\":\"set\",\"id\":\""+std::string(id)+"\",\"value\":1}");
+      check(s.values[st::knob_index(id)]==1);
+      check((row(bridge.state_json(),id).find("No effect yet")!=std::string::npos)==(p==st::kLow));
+      if(p==st::kLow){bridge.handle("{\"type\":\"set\",\"id\":\"sun_shadows\",\"value\":1}");check(row(bridge.state_json(),id).empty());}
+    }
+    launcher::State s;s.caps=~0u;s.base=st::code_defaults();s.base["dev"]="0";s.values=st::preset_values(st::kHigh);launcher::web::Bridge bridge(s,launcher::web::Hooks{});
+    check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_scheduling(launcher::Scheduling::On);check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_scheduling(launcher::Scheduling::Off);check(row(bridge.state_json(),"frame_generation").find("GPU scheduling is off")!=std::string::npos);
+    bridge.handle("{\"type\":\"set\",\"id\":\"frame_generation\",\"value\":0}");check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_install_problem("moved");check(bridge.state_json().find("\"installProblem\":\"moved\"")!=std::string::npos);
+    // Hunt 3 P4: the file changed elsewhere: this window continues from it, with no Undo back to its older values.
+    bridge.handle("{\"type\":\"set\",\"id\":\"rt_intensity\",\"value\":90}");
+    s.user_text="preset=low\n";s.user=st::parse_ini(s.user_text);s.preset=st::kLow;s.values=s.loaded=st::preset_values(st::kLow);
+    bridge.settings_reloaded();check(bridge.state_json().find("was loaded again")!=std::string::npos);
+    bridge.handle("{\"type\":\"undo\"}");check(s.values[st::knob_index("rt_intensity")]==100&&s.preset==st::kLow);
+  }
   // Each Frame Generation choice says how it applies from the current value (on or off: restart; 2x/3x/4x: at once).
   for (int from=0;from<4;++from){
     launcher::State fg;fg.caps=~0u;fg.values=st::preset_values(st::kUltra);auto i=st::knob_index("frame_generation");fg.values[i]=from;

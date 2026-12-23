@@ -1,9 +1,10 @@
 # BG3RTX uninstaller (ships in the package root; scripts/package.ps1). Windows PowerShell 5.1 or later.
 #
 # Removes, inside the install folder only: the files install_manifest.txt lists, the files BG3RTX
-# writes while it runs (bg3rtx.log, bg3rtx_user.ini, bg3rtx_launcher.ini, bin\hot\, sl_logs\,
-# captures\), then the empty folders. Outside it: the Start menu shortcut and BG3RTX's shader cache
-# (%LOCALAPPDATA%\BG3RTX\shader_cache). BG3RTX writes nothing else: no registry, no Vulkan layer
+# writes while it runs (bg3rtx.log, bg3rtx_user.ini, bg3rtx_launcher.ini, bg3rtx_ui.ini, its copy of
+# your DLSS 5 file, bin\hot\, sl_logs\, captures\), then the empty folders. Outside it: the Start menu
+# shortcut, BG3RTX's shader cache and its window's browser data (%LOCALAPPDATA%\BG3RTX\shader_cache and
+# WebView2). Hair styles you converted (hair_grooms\) and files that are not ours stay. BG3RTX writes nothing else: no registry, no Vulkan layer
 # registration, nothing in the game folder. Your saves are never read or touched.
 #
 #   Uninstall.cmd                                   (double-click)
@@ -92,11 +93,19 @@ if (-not $KeepShaderCache) {
 }
 foreach ($f in $listed) { $p = Inside $f; if ($p) { Remove-OneFile $p } }
 # 2. What BG3RTX writes at run time (layer/util.cpp, layer/hotreload.cpp, layer/streamline.cpp, the launcher).
-$written = @("bg3rtx_launcher.ini", "bg3rtx_user.ini.tmp", "trace.request")
-if (-not $KeepSettings) { $written += "bg3rtx_user.ini" }
+$written = @("bg3rtx_user.ini.tmp", "bg3rtx_launcher.ini.tmp", "bg3rtx_ui.ini", "bg3rtx_ui.ini.tmp", "trace.request")
+if (-not $KeepSettings) { $written += "bg3rtx_user.ini", "bg3rtx_launcher.ini" }
+# The launcher's copy of the player's DLSS 5 file: only when its log names this very file, never one put there by hand.
+$dlss5 = 'bin\sl\nvngx_dlssnr.dll'
+$dlss5Log = Join-Path $dir 'bg3rtx.dlss5-runtime.log'
+if ($dlss5 -notin $listed -and (Test-Path -LiteralPath (Join-Path $dir $dlss5) -PathType Leaf) -and (Test-Path -LiteralPath $dlss5Log)) {
+  $sha = (Get-FileHash -LiteralPath (Join-Path $dir $dlss5) -Algorithm SHA256).Hash
+  if (Select-String -LiteralPath $dlss5Log -Quiet -Pattern "DLSS5 staged byte-identical .* sha256=$sha") { $written += $dlss5 }
+}
 foreach ($f in $written) { Remove-OneFile (Join-Path $dir $f) }
 Get-ChildItem -LiteralPath $dir -Force -File -Filter "bg3rtx*.log" | ForEach-Object { Remove-OneFile $_.FullName }
 foreach ($d in @("bin\hot", "sl_logs", "captures")) { Remove-Tree (Join-Path $dir $d) }
+Remove-EmptyDir (Join-Path $dir "bin\sl")
 # Restore pre-install files after runtime cleanup, before discarding ownership.
 foreach ($f in $listed) {
   $saved = Join-Path $backup $f
@@ -119,7 +128,11 @@ if (-not $NoShortcut -and (Test-Path -LiteralPath $lnk)) {
 # 4. The shader cache (compiled shaders only; rebuilt on the next start if BG3RTX is reinstalled).
 if (-not $KeepShaderCache -and (Test-Path -LiteralPath $ShaderCache)) {
   Remove-Tree $ShaderCache
-  Remove-EmptyDir (Split-Path $ShaderCache)
+}
+# The settings window's browser data: rebuilt when it opens again.
+if (-not $KeepShaderCache) {
+  Remove-Tree (Join-Path $env:LOCALAPPDATA 'BG3RTX\WebView2')
+  Remove-EmptyDir (Join-Path $env:LOCALAPPDATA 'BG3RTX')
 }
 # 5. Empty folders, deepest first, then the marker and the install folder itself if nothing else is left.
 foreach ($f in $listed | Sort-Object { $_.Length } -Descending) {
