@@ -1,7 +1,7 @@
 // Offline test of the layer's asset database loader (layer/assetdb.cpp) against a built
 // database: python -m tools.assets build --out data/assetdb, then bin/assetdb_test.exe.
 // Skips (exit 0) when the database is missing. Host functions the loader uses are
-// stubbed here; the join check (GPU copies) is not exercised.
+// stubbed here; the light-list copy and the level vote run on a fake device (host memory), the join check does not.
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -27,12 +27,75 @@ const std::string& root_dir() {
 std::string now_stamp() { return "test"; }
 void make_dirs(const std::string&) {}
 bool write_file(const std::string&, const void*, size_t) { return true; }
-int cfg_int(const char*, int fallback) { return fallback; }
+int g_level_vote = 0;
+int cfg_int(const char* key, int fallback) { return strcmp(key, "assetdb_level_vote") ? fallback : g_level_vote; }
 float cfg_float(const char*, float fallback) { return fallback; }
-bool query_binding(VkCommandBuffer, VkPipelineBindPoint, uint32_t, uint32_t, uint32_t, Bg3Binding*) { return false; }
-DeviceData* device_of(const void*) { return nullptr; }
-bool alloc_host_buffer(VkDeviceSize, VkBufferUsageFlags, VkBuffer*, VkDeviceMemory*, void**) { return false; }
-uint64_t frame_index() { return 0; }
+// The fake device: a VkBuffer handle is the address of its bytes, a copy runs when it is recorded.
+struct FakeGpu {
+  std::vector<uint8_t> cam = std::vector<uint8_t>(256), scale = std::vector<uint8_t>(16), lights = std::vector<uint8_t>(300 * 80),
+                       proj = std::vector<uint8_t>(60 * 128), heads = std::vector<uint8_t>(16),
+                       index = std::vector<uint8_t>(64 * 4), readback;
+  std::vector<VkMemoryPropertyFlags> types;
+  uint32_t allocated_type = UINT32_MAX, flushes = 0, invalidates = 0;
+  uint64_t frame = 0;
+} g_gpu;
+bool query_binding(VkCommandBuffer, VkPipelineBindPoint, uint32_t set, uint32_t b, uint32_t, Bg3Binding* o) {
+  std::vector<uint8_t>* v = set == 0 && b == 2 ? &g_gpu.cam : set != 1 ? nullptr : b == 13 ? &g_gpu.scale : b == 23 ? &g_gpu.heads
+                          : b == 24 ? &g_gpu.index : b == 25 ? &g_gpu.lights : b == 29 ? &g_gpu.proj : nullptr;
+  if (!v) return false;
+  o->buffer = VkBuffer(v->data());
+  o->offset = 0;
+  o->range = v->size();
+  return true;
+}
+DeviceData* device_of(const void*) {
+  static DeviceData* dd = [] {
+    static DeviceData d;
+    d.device = VkDevice(uintptr_t(1));
+    d.vk.CreateBuffer = [](VkDevice, const VkBufferCreateInfo* ci, const VkAllocationCallbacks*, VkBuffer* b) {
+      g_gpu.readback.assign(size_t(ci->size), 0);
+      *b = VkBuffer(g_gpu.readback.data());
+      return VK_SUCCESS;
+    };
+    d.vk.DestroyBuffer = [](VkDevice, VkBuffer, const VkAllocationCallbacks*) {};
+    d.vk.FreeMemory = [](VkDevice, VkDeviceMemory, const VkAllocationCallbacks*) {};
+    d.vk.GetBufferMemoryRequirements = [](VkDevice, VkBuffer, VkMemoryRequirements* m) {
+      *m = {g_gpu.readback.size(), 16, (1u << g_gpu.types.size()) - 1u};
+    };
+    d.vk.AllocateMemory = [](VkDevice, const VkMemoryAllocateInfo* ai, const VkAllocationCallbacks*, VkDeviceMemory* m) {
+      g_gpu.allocated_type = ai->memoryTypeIndex;
+      *m = VkDeviceMemory(uintptr_t(2));
+      return VK_SUCCESS;
+    };
+    d.vk.BindBufferMemory = [](VkDevice, VkBuffer, VkDeviceMemory, VkDeviceSize) { return VK_SUCCESS; };
+    d.vk.MapMemory = [](VkDevice, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkMemoryMapFlags, void** p) {
+      *p = g_gpu.readback.data();
+      return VK_SUCCESS;
+    };
+    d.vk.CmdPipelineBarrier = [](VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, VkDependencyFlags, uint32_t,
+                                 const VkMemoryBarrier*, uint32_t, const VkBufferMemoryBarrier*, uint32_t,
+                                 const VkImageMemoryBarrier*) {};
+    d.gdpa = [](VkDevice, const char* n) -> PFN_vkVoidFunction {
+      PFN_vkCmdCopyBuffer copy = [](VkCommandBuffer, VkBuffer a, VkBuffer b, uint32_t, const VkBufferCopy* c) {
+        memcpy(reinterpret_cast<uint8_t*>(b) + c->dstOffset, reinterpret_cast<uint8_t*>(a) + c->srcOffset, size_t(c->size));
+      };
+      PFN_vkFlushMappedMemoryRanges flush = [](VkDevice, uint32_t, const VkMappedMemoryRange*) { return ++g_gpu.flushes, VK_SUCCESS; };
+      PFN_vkInvalidateMappedMemoryRanges inv = [](VkDevice, uint32_t, const VkMappedMemoryRange*) {
+        return ++g_gpu.invalidates, VK_SUCCESS;
+      };
+      return !strcmp(n, "vkCmdCopyBuffer") ? PFN_vkVoidFunction(copy)
+             : !strcmp(n, "vkFlushMappedMemoryRanges") ? PFN_vkVoidFunction(flush) : PFN_vkVoidFunction(inv);
+    };
+    return &d;
+  }();
+  return dd;
+}
+uint32_t find_memory_type(DeviceData*, uint32_t bits, VkMemoryPropertyFlags want) {
+  for (uint32_t i = 0; i < g_gpu.types.size(); ++i)
+    if ((bits & (1u << i)) && (g_gpu.types[i] & want) == want) return i;
+  return UINT32_MAX;
+}
+uint64_t frame_index() { return g_gpu.frame; }
 Tracker& tracker() {
   static Tracker t;
   return t;
@@ -51,6 +114,7 @@ static int g_fail = 0;
   } while (0)
 
 int main(int argc, char** argv) {
+  setvbuf(stdout, nullptr, _IONBF, 0);   // a crash keeps the lines before it
   if (argc == 3 && (std::string(argv[1]) == "--expect-invalid" || std::string(argv[1]) == "--expect-valid")) {
     SetEnvironmentVariableA("BG3RTX_ASSETDB", argv[2]);
     return bg3::assetdb_api()->available() == (std::string(argv[1]) == "--expect-valid") ? 0 : 1;
@@ -388,11 +452,22 @@ int main(int argc, char** argv) {
       // Level A then only lights the database does not know (>= 3 voters, none for A, nothing better): cleared.
       const bg3::LevelVote nn = bg3::assetdb_vote(noise.data(), noise.size(), cty, tol);
       CHECK(nn.clear && !nn.change && nn.best == -1);
-      // Level A then 1-2 lights of level B only: no switch (< 3 votes) and A has none: cleared, not kept.
+      // Level A then 1-2 lights of level B only: no switch (< 3 votes), but matches for B alone and none for A
+      // clear A, and the next vote finds B. The same 2 voters without a match are too little evidence in play.
       const std::vector<std::array<float, 3>> two(camp.begin(), camp.begin() + 2);
       const bg3::LevelVote tw = bg3::assetdb_vote(two.data(), two.size(), cty, tol);
-      CHECK(!tw.change && tw.clear == false);   // 2 voters: too little evidence outside a level load ...
-      CHECK(bg3::assetdb_vote(two.data(), two.size(), cty, tol, true).clear);   // ... but right after one it clears
+      CHECK(!tw.change && tw.clear && tw.best == wld);
+      CHECK(bg3::assetdb_vote(two.data(), two.size(), -1, tol).change);
+      CHECK(!bg3::assetdb_vote(noise.data(), 2, cty, tol).clear);
+      CHECK(bg3::assetdb_vote(noise.data(), 2, cty, tol, true).clear);
+      // Stale unlisted slots do not speak against a level: 24 voters that match nothing, 2 of them listed.
+      CHECK(!bg3::assetdb_vote(noise.data(), noise.size(), cty, tol, false, 2).clear);
+      CHECK(bg3::assetdb_vote(noise.data(), noise.size(), cty, tol, false, 3).clear);
+      // ... but they still support one: S8's 2 listed voters and its projectors, Dialogue1's 1 match of 24 (the live logs).
+      std::vector<std::array<float, 3>> d1(noise.begin(), noise.end() - 1);
+      d1.push_back(camp[0]);
+      const bg3::LevelVote one = bg3::assetdb_vote(d1.data(), d1.size(), -1, tol, false, 2);
+      CHECK(one.change && one.best == wld && one.best_votes == 1);
       // No lights at all: in play nothing is concluded (no false clear); right after a level load no evidence for the
       // old level is no keep (no false keep).
       CHECK(!bg3::assetdb_vote(nullptr, 0, cty, tol).clear);
@@ -433,6 +508,87 @@ int main(int argc, char** argv) {
     tries = 3;
     CHECK(bg3::assetdb_next_vote(2000, 2010, false, tries, 30) == 2010 && tries == 2);
     printf("vote schedule: 10 tries every 30 presents after a load, then the interval\n");
+  }
+  // ---- The copy and the vote through assetdb_on_present / assetdb_dispatch_pre, on the fake device ----
+  {
+    using namespace bg3;
+    const float cam[3] = {-217.835f, 15.327f, -197.319f};   // S8
+    memcpy(g_gpu.cam.data() + 208, cam, 12);
+    auto put_light = [&](uint32_t slot, const float p[3]) {
+      const float f[8] = {p[0] - cam[0], p[1] - cam[1], p[2] - cam[2], 0.2f, 1, 1, 1, 0};
+      memcpy(g_gpu.lights.data() + slot * 80, f, sizeof f);
+    };
+    auto list = [&](std::vector<uint32_t> slots, uint32_t projectors) {   // one froxel
+      const uint32_t h[4] = {0, uint32_t(slots.size()), projectors, 0};
+      memcpy(g_gpu.heads.data(), h, 16);
+      for (uint32_t i = 0; i < projectors; ++i) slots.push_back(i);
+      memcpy(g_gpu.index.data(), slots.data(), slots.size() * 4);
+    };
+    for (uint32_t i = 0; i < 60; ++i) {   // 60 valid projector slots far above the level: stale records
+      const float m[12] = {1, 0, 0, float(i), 0, 1, 0, -5000, 0, 0, 1, 0};
+      memcpy(g_gpu.proj.data() + i * 128 + 48, m, sizeof m);
+    }
+    const float junk[3] = {cam[0], cam[1] + 3000, cam[2]};
+    for (uint32_t i = 0; i < 4; ++i) put_light(i, junk);
+    // A CTY_Main_A light of the database, slot 4.
+    CHECK(assetdb_select_level("CTY_Main_A", "test"));
+    const int cty = a->current_level(nullptr, nullptr);
+    std::vector<uint32_t> ids(8192);
+    const uint32_t nl = a->lights_near(cam, 60.0f, ids.data(), uint32_t(ids.size()));
+    CHECK(nl > 0);
+    put_light(4, a->light(ids[0])->pos);
+    const VkCommandBuffer cmd = VkCommandBuffer(uintptr_t(1));
+    uint64_t f = 1000;
+    auto vote = [&] {   // arm, record, read back 4 presents later
+      g_level_vote = 0;
+      assetdb_on_present(f);
+      g_level_vote = 1;
+      assetdb_on_present(++f);
+      CHECK(g_assetdb_armed.load());
+      g_gpu.frame = f;
+      assetdb_dispatch_pre(cmd);
+      CHECK(!g_assetdb_armed.load());
+      assetdb_on_present(f += 4);
+      return a->current_level(nullptr, nullptr);
+    };
+    constexpr VkMemoryPropertyFlags V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                    H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    g_gpu.types = {V | C, V | C | H};
+    // 2 listed unknown lights and 60 unlisted projectors: the correct level stays.
+    list({0, 1}, 0);
+    CHECK(vote() == cty);
+    CHECK(g_gpu.allocated_type == 1 && g_gpu.flushes == 0 && g_gpu.invalidates == 0);
+    // 3 listed unknown lights: cleared. Listed projectors count too.
+    list({0, 1, 2}, 0);
+    CHECK(vote() == -1);
+    CHECK(assetdb_select_level("CTY_Main_A", "test"));
+    list({0}, 2);
+    CHECK(vote() == -1);
+    // One listed database light finds the level again.
+    list({0, 1, 4}, 0);
+    CHECK(vote() == cty);
+    // The device goes with a copy pending: the copy is dropped with its buffer.
+    g_level_vote = 0;
+    assetdb_on_present(++f);
+    CHECK(assetdb_select_level("CTY_Main_A", "test"));
+    g_level_vote = 1;
+    assetdb_on_present(++f);
+    g_gpu.frame = f;
+    assetdb_dispatch_pre(cmd);
+    assetdb_device_destroyed();
+    assetdb_on_present(f += 4);
+    CHECK(a->current_level(nullptr, nullptr) == cty);
+    // Memory choice of a new device: cached but not coherent is flushed and invalidated, else coherent.
+    g_gpu.types = {V | C, V | H};
+    CHECK(vote() == cty);
+    CHECK(g_gpu.allocated_type == 1 && g_gpu.flushes == 1 && g_gpu.invalidates == 1);
+    assetdb_device_destroyed();
+    g_gpu.types = {0, V | C};
+    CHECK(vote() == cty);
+    CHECK(g_gpu.allocated_type == 1 && g_gpu.flushes == 1 && g_gpu.invalidates == 1);
+    assetdb_device_destroyed();
+    g_level_vote = 0;
+    se_stop();   // assetdb_on_present starts the bridge reader
   }
   printf("%s (%d failures)\n", g_fail ? "FAILED" : "OK", g_fail);
   return g_fail ? 1 : 0;

@@ -40,11 +40,12 @@ struct LevelVote {
   uint32_t best_votes = 0, cur_votes = 0;
   uint32_t levels = 0;   // distinct levels voted for
   bool change = false;
-  // clear: fail closed. No voter matches `current`, no switch qualifies, and either at least 3 voters were seen or this
-  // is the first vote after a level load (after_load).
+  // clear: fail closed. No voter matches `current`, no switch qualifies, and either at least 3 froxel-listed
+  // voters were seen, or another level is the only one voted for, or this is the first vote after a level load.
   bool clear = false;
 };
-LevelVote assetdb_vote(const std::array<float, 3>* voters, size_t n, int current, float tol, bool after_load = false);
+LevelVote assetdb_vote(const std::array<float, 3>* voters, size_t n, int current, float tol, bool after_load = false,
+                       size_t listed = SIZE_MAX);   // voters of froxel-listed slots (default: all of them)
 // The present of the next vote once a vote finished at `frame` (`next`: the one the interval already scheduled). After a
 // level load (settle_tries > 0) with no level current it is `settle` presents later, one try used; a known level ends
 // the fast phase. layer/assetdb.cpp kLoadSettleTries.
