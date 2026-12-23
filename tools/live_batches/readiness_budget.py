@@ -181,8 +181,15 @@ def minimum_wait(job, phase, state):
     return max(periods) + float(policy.get('settings_latency_s', 1)) + float(policy.get('settling_margin_s', 1))
 
 
+# A learned median comes from warm driver caches (settings-reset: 1 s on 2026-11-21) and must not undercut a cold
+# rebuild: the slowest seen (GI sun raygen 12.6 s, 2026-11-21) plus the 1 s settling margin. Applied here because
+# auto-run.ps1 recomputes these limits before the launch, whatever the plan says.
+REBUILD_FLOOR_S = 13.6
+
+
 def timeouts(job, plan):
-    """Use learned medians plus the declared observation margin; retain unproven bounds."""
+    """Use learned medians plus the declared observation margin; retain unproven bounds. Never above the plan's own
+    limit for that reason; the startup (phase 0) keeps its limit: a warm startup median is not a cold build."""
     from scripts.queue_gates import phase_states
     states = phase_states(job, plan)
     result = []
@@ -192,10 +199,10 @@ def timeouts(job, plan):
         limit = float(phase.get('wait_log_timeout', 0))
         patterns = phase.get('wait_log', [])
         patterns = [patterns] if isinstance(patterns, str) else patterns
-        if learned['samples'] and phase.get('wait_log_fresh') and any(conditional(p) for p in patterns):
+        if i and learned['samples'] and phase.get('wait_log_fresh') and any(conditional(p) for p in patterns):
             margin = float(job.get('live_flow', {}).get('settling_margin_s', 1))
             latency = float(job.get('live_flow', {}).get('settings_latency_s', 1))
-            limit = min(limit, max(latency, learned['seconds']) + margin)
+            limit = min(limit, max(max(latency, learned['seconds']) + margin, REBUILD_FLOOR_S))
         result.append(max(limit, minimum_wait(job, phase, state)))
     return result
 

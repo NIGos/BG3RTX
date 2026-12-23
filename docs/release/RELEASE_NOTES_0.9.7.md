@@ -7,7 +7,7 @@ another card or scene. Everything else of 0.9.6-beta is unchanged: [RELEASE_NOTE
 
 - Sun shadows under roofs, far bounce light and per-light data work again after game Patch 8.
 - Play on a fresh install saves the shown preset again.
-- All 71 cutout masks load; 17 were rejected before.
+- Correction: the foliage shadow speed-up announced for High and Ultra is not active in the downloads yet.
 
 ## Lighting
 
@@ -17,12 +17,18 @@ another card or scene. Everything else of 0.9.6-beta is unchanged: [RELEASE_NOTE
 
 ## Fixes
 
-- **Play on a fresh install saves the shown preset again.** High and Ultra had run without opacity micromaps and
-  cutout masks.
+- **Play on a fresh install saves the shown preset again.** The game had started without the preset
+  the launcher showed.
 - **Restart notices.** The launcher asks for a restart when Hair shadows or Detailed logging are turned on while
   playing.
-- **Cutout masks.** 17 of the 71 cutout masks were rejected at every start; all 71 now load (about 36 MB more video
-  memory).
+
+## Correction: opacity micromaps are not active
+
+- **The foliage shadow speed-up of High and Ultra is not active in any download so far.** The 0.9.6 notes said that
+  opacity micromaps work in High and Ultra. They need prepared cutout masks of the game's foliage textures. Those masks
+  come from game files, so they are not in the download, and nothing makes them on your PC yet. Without them BG3RTX
+  uses its standard cutout test: foliage, grates and chains still cast correct ray-traced shadows, only without the
+  speed-up (about 1 ms at the camp on Ultra on an RTX 5090). There is nothing to turn on or to fix on your side.
 
 ## Known issues
 

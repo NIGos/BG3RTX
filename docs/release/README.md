@@ -69,7 +69,7 @@ and clear any Steam launch option; there is no installed Vulkan layer to unregis
 |---|---|---|
 | Low | Lowest | Screen-space GI and contact shadows. No RT scene or Ray Reconstruction. |
 | Medium | Higher | Opaque RT scene, RT GI, fast local-light shadows and glossy reflections. |
-| High | High | Adds foliage, grates and chains to the RT scene, Full local-light shadows and Standard reflections; opacity micromaps and cutout masks speed up foliage shadows. |
+| High | High | Adds foliage, grates and chains to the RT scene, Full local-light shadows and Standard reflections. |
 | Ultra | Highest | Two-ray GI, hidden roofs, Full local and interior light shadows with faster light sampling, Rough reflections, water with refraction, Far (6 m) off-screen bounce light, stock hair/scalp shadows and depth of field/bloom smoothing. Rendered frame limit 58 fps. |
 
 High and Ultra also turn on **Low-latency scene** (the lighting no longer waits for the ray-traced scene; saves 0 to
@@ -99,7 +99,7 @@ Video memory for ray tracing is sized by what the scene needs; this is always on
 |---|---|
 | RT sun/local shadows, GI, reflections and RR | Core features; no single per-feature cost |
 | Include hidden roofs (sun shadows) | About 0.3-1.3 ms more, depending on the scene |
-| High/Ultra opacity micromaps and cutout masks | Camp: ray tracing 8.65-8.75 ms instead of 9.37-10.08 ms, same image; falls back to the standard path without hardware or local masks |
+| Opacity micromaps (foliage shadow speed-up) | Not active in the download: they need cutout masks made from game textures, which are not included. Foliage shadows use the standard path |
 | Interior light shadows, respecting the game's shadow flags | About 0.13 ms; brightness unchanged |
 | Off-screen bounce light, Far (6 m) | About 3.2-3.7 ms more indirect lighting; slightly darker, more correct shading |
 | Stock hair/scalp shadows | About 2.3-6.3 ms more ray tracing and 3.2-8.8 ms more indirect lighting, depending on the scene |
