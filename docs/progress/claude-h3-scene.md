@@ -1,4 +1,4 @@
-## Scene, capture and water fixes of hunt round 3 (branch claude/h3-scene, READY_FOR_MERGE, 2026-12-23)
+## Scene, capture and water fixes of hunt round 3 (branch claude/h3-scene, GATE_OPEN: one GPU test timed out, 2026-12-23)
 - No new key, no ABI change, no shader change. Nothing was run in the game.
 - Dropped command buffers (S1, S2, CAP-3): the cascade caster BLAS is refitted or kept only once its record was
   submitted. A mesh pool growth or trim whose command buffer was dropped now makes the whole pool content again (cached
@@ -21,3 +21,5 @@
 - Not done: W2 (changes the first frames of water, needs a key and a live), W4 (lock scope, no measured stall).
 - Live check, one Ultra run with the usual jobs: `[omm content] rt_omm_dyn=1` once, accelerated scenes unchanged in
   `[omm dyn]`, no `compose refused` at 2560x1067, frame cost not higher.
+- Tests: 237 of 242 CTests pass, 4 skipped, 1 failed: `hair_primary_gpu_test` hit its 120 s timeout with no output while
+  other trees ran their own tests (about 13 s in an earlier run). Not rerun; it needs one clean pass before the merge.
