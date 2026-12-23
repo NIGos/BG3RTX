@@ -1025,6 +1025,16 @@ def test_publish_lock():
           ("rt_this_build_camera(" in src or "rt_current_build_camera(" in src) and "rt_build_camera(" not in src)
 
 
+def test_pixel_record_tag():
+    # hunt3 H5: the header's tag is cleared before the new pixel record is allocated, so a failed allocation does not leave
+    # the strand passes on the freed record.
+    src = (ROOT / "layer/hair_primary.cpp").read_text(encoding="utf-8")
+    at = src.index("    release(g_pixels);\n    g_px_w = g_px_h = 0;")
+    block = src[at:src.index("could not be allocated: hair keeps its cards", at)]
+    check("the header tag is cleared before the pixel record's allocation",
+          0 < block.find("CmdFillBuffer(cmd, g_header.b, 0, 4, 0u)") < block.find("if (!make(g_pixels"))
+
+
 def test_groom_soup_bounds():
     """F01: uint32 shader twins vs unbounded byte-address arithmetic."""
     mask = (1 << 32) - 1
@@ -1576,7 +1586,7 @@ def test_burst_coverage_split():
     check("burst flicker: empty mask is nan", np.isnan(tb.flicker(L, np.zeros((1, 2), bool))))
 
 
-for t in (test_burst_coverage_split, test_strand_edge, test_coverage, test_coverage_pair_gate_bias, test_coverage_footprint_metric, test_post_depth, test_rr_hair_guides, test_groom_soup_bounds, test_pixel_seal_tearing, test_strand_source_safety, test_ndc_ray, test_publish_lock, test_tips_dither, test_reorient, test_sample, test_batch_cache, test_cost, test_dual, test_volume, test_primary, test_bsdf, test_batch_catalogue, test_geom, test_asset, test_bench_data, test_quality_options, test_run_radii, test_thin, test_trace, test_curves2d, test_cross_sections, test_stitch, test_convert, test_locate_overlap, test_render, test_render_equivalence, test_mesh_loader):
+for t in (test_burst_coverage_split, test_strand_edge, test_coverage, test_coverage_pair_gate_bias, test_coverage_footprint_metric, test_post_depth, test_rr_hair_guides, test_groom_soup_bounds, test_pixel_seal_tearing, test_strand_source_safety, test_ndc_ray, test_publish_lock, test_pixel_record_tag, test_tips_dither, test_reorient, test_sample, test_batch_cache, test_cost, test_dual, test_volume, test_primary, test_bsdf, test_batch_catalogue, test_geom, test_asset, test_bench_data, test_quality_options, test_run_radii, test_thin, test_trace, test_curves2d, test_cross_sections, test_stitch, test_convert, test_locate_overlap, test_render, test_render_equivalence, test_mesh_loader):
     t()
 print(f"{len(FAILS)} failures" if FAILS else "all passed")
 sys.exit(1 if FAILS else 0)
