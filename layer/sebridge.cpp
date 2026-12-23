@@ -30,6 +30,7 @@
 #include <unordered_map>
 
 #include "host.h"
+#include "../common/path_encoding.h"
 
 namespace bg3 {
 
@@ -250,10 +251,11 @@ std::string se_token() {
 }
 
 std::string se_dir() {
-  char buf[MAX_PATH];
-  if (GetEnvironmentVariableA("BG3RTX_SE_DIR", buf, MAX_PATH)) return buf;
-  if (!GetEnvironmentVariableA("LOCALAPPDATA", buf, MAX_PATH)) return "";
-  std::string d = std::string(buf) + "\\Larian Studios\\Baldur's Gate 3\\Script Extender\\bg3rtx";
+  const std::string set = paths::env_path("BG3RTX_SE_DIR", 48, log);
+  if (!set.empty()) return set;
+  const std::string local = paths::env_path("LOCALAPPDATA", 110, log);
+  if (local.empty()) return "";
+  const std::string d = local + "\\Larian Studios\\Baldur's Gate 3\\Script Extender\\bg3rtx";
   return se_token().empty() ? d : d + "\\" + se_token();
 }
 

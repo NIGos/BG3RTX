@@ -24,6 +24,7 @@
 // Camera matrices come from the velocity pass's uniform buffers (set 0
 // bindings 2 and 5), read on the CPU from the game's mapped memory.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "../common/fg_stability.h"
 #include "../common/fg_copy_lease.h"
 #include "../common/fg_present_stats.h"
@@ -218,13 +219,6 @@ const char* res_str(sl::Result r) {
     case sl::Result::eWarnOutOfVRAM: return "eWarnOutOfVRAM";
     default: return "?";
   }
-}
-
-std::wstring widen(const std::string& s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-  std::wstring w(size_t(n > 0 ? n - 1 : 0), L'\0');
-  if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-  return w;
 }
 
 // ---------------------------------------------------------------------------
@@ -1404,7 +1398,7 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
     return;
   }
   std::string dir = bin_dir() + (cfg_int("sl_dev", 0) ? "\\sl_dev" : "\\sl");
-  std::wstring wdir = widen(dir);
+  std::wstring wdir = paths::wide(dir);
   g_vulkan1 = GetModuleHandleA("vulkan-1.dll");
   g_interposer = LoadLibraryW((wdir + L"\\sl.interposer.dll").c_str());
   if (!g_interposer) {
@@ -1433,7 +1427,7 @@ void sl_instance_pre(const VkInstanceCreateInfo* in, VkInstanceCreateInfo& out) 
   }
 
   static std::wstring s_dir = wdir;
-  static std::wstring s_logs = widen(root_dir() + "\\sl_logs");
+  static std::wstring s_logs = paths::wide(root_dir() + "\\sl_logs");
   make_dirs(root_dir() + "\\sl_logs");
   static const wchar_t* paths[] = {s_dir.c_str()};
   static const sl::Feature features[] = {sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};

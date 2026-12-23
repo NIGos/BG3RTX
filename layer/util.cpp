@@ -5,6 +5,7 @@
 #include "../common/experimental_ab.h"
 #include "../common/hotkeys.h"
 #include "../common/log_rotate.h"
+#include "../common/path_encoding.h"
 
 #include <atomic>
 #include <cctype>
@@ -18,20 +19,26 @@
 
 namespace bg3 {
 
-static std::string dir_of_module() {
-  HMODULE mod = nullptr;
-  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                     reinterpret_cast<LPCSTR>(&dir_of_module), &mod);
-  char path[MAX_PATH] = {};
-  GetModuleFileNameA(mod, path, MAX_PATH);
-  std::string s(path);
-  return s.substr(0, s.find_last_of("\\/"));
-}
-
-const std::string& bin_dir() {
-  static const std::string dir = dir_of_module();
+// The folder of this DLL: wide as Windows has it, and as every path of the layer uses it (common/path_encoding.h).
+struct ModuleDir {
+  std::wstring wide;
+  paths::Path usable;
+};
+static const ModuleDir& module_dir() {
+  static const ModuleDir dir = [] {
+    HMODULE mod = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCSTR>(&module_dir), &mod);
+    ModuleDir d;
+    d.wide = paths::module_file(mod);
+    d.wide.resize((std::min)(d.wide.size(), d.wide.find_last_of(L"\\/")));
+    d.usable = paths::usable(d.wide, 64);   // room for "\\data\\assetdb\\hair_grooms\\<file>" and the like
+    return d;
+  }();
   return dir;
 }
+
+const std::string& bin_dir() { return module_dir().usable.path; }
 
 const std::string& root_dir() {
   static const std::string dir = [] {
@@ -116,10 +123,18 @@ void log(const char* fmt, ...) {
   static logrot::Writer w = [] {
     logrot::Writer v;
     v.path = tagged(root_dir() + "\\bg3rtx", ".log");
-    v.open = [](const char* p) { return _fsopen(p, "w", _SH_DENYNO); };  // readable while running
+    v.open = [](const char* p) {   // readable while running
+      const ModuleDir& d = module_dir();
+      // Without a usable path the log still opens beside the DLL's real folder: it is where the player looks.
+      FILE* f = d.usable.lossless ? _fsopen(p, "w", _SH_DENYNO)
+                                  : _wfsopen((d.wide.substr(0, d.wide.find_last_of(L"\\/")) + L"\\" +
+                                              paths::wide(tagged("bg3rtx", ".log"))).c_str(), L"w", _SH_DENYNO);
+      if (f && !d.usable.error.empty()) fprintf(f, "%s\n", d.usable.error.c_str());
+      return f;
+    };
     return v;
   }();
-  w.write(line);
+  w.write(paths::log_text(line).c_str());   // UTF-8, also for a line with an ANSI path
   OutputDebugStringA(line);
 }
 
@@ -146,12 +161,6 @@ struct CfgFile {
   settings::Map keys;
 };
 static CfgFile g_cfg_files[3];
-
-static std::string env_str(const char* name) {
-  char buf[MAX_PATH] = {};
-  DWORD n = GetEnvironmentVariableA(name, buf, MAX_PATH);
-  return n && n < MAX_PATH ? std::string(buf) : std::string();
-}
 
 static std::string read_text(const std::string& path) {
   std::string text;
@@ -362,10 +371,12 @@ void cfg_poll() {
 }
 
 static bool cfg_read_files() {
-  std::string user = env_str("BG3RTX_USER_INI");
+  static const std::string user_env = paths::env_path("BG3RTX_USER_INI", 1, log);
+  static const std::string run_env = paths::env_path("BG3RTX_INI", 1, log);
+  std::string user = user_env;
   if (user.empty()) user = root_dir() + "\\bg3rtx_user.ini";
   else if (settings::lower(user) == "none" || user == "0") user.clear();
-  const std::string paths[3] = {root_dir() + "\\bg3rtx.ini", user, env_str("BG3RTX_INI")};
+  const std::string paths[3] = {root_dir() + "\\bg3rtx.ini", user, run_env};
 
   bool changed = false;
   for (int i = 0; i < 3; ++i) {

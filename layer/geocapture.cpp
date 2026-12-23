@@ -28,6 +28,7 @@
 // triangles are rasterised on the CPU and compared with the frame's own depth
 // buffer, and the world-space triangle normals with the G-buffer normals.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "cpu_detail.h"
 #include "hit_material.h"
 #include "../common/native_hit_writes.h"
@@ -827,7 +828,7 @@ struct Raster {
 void png_thread(std::vector<std::pair<std::string, std::vector<uint8_t>>> imgs, uint32_t w, uint32_t h) {
   std::thread([&] {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (auto& [path, rgb] : imgs) write_png(std::wstring(path.begin(), path.end()), w, h, rgb);
+    for (auto& [path, rgb] : imgs) write_png(paths::wide(path), w, h, rgb);
     if (SUCCEEDED(co)) CoUninitialize();
   }).join();
 }

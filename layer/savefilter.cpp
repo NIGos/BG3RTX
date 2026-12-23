@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include "host.h"
+#include "../common/path_encoding.h"
 
 namespace {
 
@@ -65,7 +66,7 @@ bool skip_hidden(HANDLE h, WIN32_FIND_DATAW* d) {
     if (!real_fn(h, d)) return false;
   }
   if (wcscmp(d->cFileName, L".") && wcscmp(d->cFileName, L".."))
-    bg3::log("[save] listing shows %ls (%d hidden so far)", d->cFileName, g_hidden);
+    bg3::log("[save] listing shows %s (%d hidden so far)", bg3::paths::utf8(d->cFileName).c_str(), g_hidden);
   return true;
 }
 
@@ -76,8 +77,8 @@ HANDLE first(HANDLE h, LPCWSTR pattern, WIN32_FIND_DATAW* d) {
   int before = g_hidden;
   bool any = skip_hidden(h, d);
   // Logged here, not at load: the log is not set up yet when this DLL initialises.
-  bg3::log("[save] Story listing %d: showing only %ls, %d other saves hidden (%d import slots patched)",
-      g_listings, g_only.c_str(), g_hidden - before, g_patched);
+  bg3::log("[save] Story listing %d: showing only %s, %d other saves hidden (%d import slots patched)",
+      g_listings, bg3::paths::utf8(g_only).c_str(), g_hidden - before, g_patched);
   if (!any) {
     real_fc(h);
     SetLastError(ERROR_FILE_NOT_FOUND);

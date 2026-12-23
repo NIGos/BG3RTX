@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "dlss5.h"
 #include "perf_submit.h"
 #include "../common/submit_batch.h"
@@ -1080,8 +1081,8 @@ static void guard_check(const char* where, bool safe) {
     bool want = mode >= 2 || (mode == 1 && se);
     if (g_guard_logged[i] != p.first) {
       g_guard_logged[i] = p.first;
-      log("[compat] %s: our entry point is inline-patched (%zu bytes changed), jump %p -> detour %p in %ls%s; seen in %s",
-          kGuarded[i], p.changed, p.first, p.final, p.module.empty() ? L"(no module)" : p.module.c_str(),
+      log("[compat] %s: our entry point is inline-patched (%zu bytes changed), jump %p -> detour %p in %s%s; seen in %s",
+          kGuarded[i], p.changed, p.first, p.final, p.module.empty() ? "(no module)" : paths::utf8(p.module).c_str(),
           se ? " (BG3 Script Extender)" : "", where);
       if (!want) log("[compat] %s: left patched (se_unhook=%d)", kGuarded[i], mode);
       else if (!safe) log("[compat] %s: restoring at the next present", kGuarded[i]);
@@ -1089,8 +1090,8 @@ static void guard_check(const char* where, bool safe) {
     if (want && safe) {
       bool ok = guard::restore(g_guard[i], p);
       g_guard_logged[i] = nullptr;
-      log("[compat] %s: original bytes %s; the %ls hook is bypassed", kGuarded[i], ok ? "restored" : "NOT restored",
-          p.module.empty() ? L"foreign" : p.module.c_str());
+      log("[compat] %s: original bytes %s; the %s hook is bypassed", kGuarded[i], ok ? "restored" : "NOT restored",
+          p.module.empty() ? "foreign" : paths::utf8(p.module).c_str());
     }
   }
 }
