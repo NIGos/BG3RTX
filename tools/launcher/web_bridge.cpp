@@ -153,10 +153,16 @@ const char* apply_text(st::Apply mode,bool release){
   }
 }
 }
-Bridge::Bridge(State& state,Hooks hooks):state_(state),hooks_(std::move(hooks)) {
+Bridge::Bridge(State& state,Hooks hooks):state_(state),hooks_(std::move(hooks)) {adopt_state();}
+void Bridge::adopt_state() {
   auto m=effective();for(size_t i=0;i<kShortcutCount;++i){auto v=st::lookup(m,bg3::hotkeys::ids[i]);if(!v.empty())state_.shortcuts[i]=state_.loaded_shortcuts[i]=v;}dev=st::same_value(st::lookup(m,"dev"),"1");
   experimental=!dev&&st::same_value(st::lookup(m,"experimental_options"),"1");
   for(int i=0;i<st::kKnobCount;++i){auto& k=st::kKnobs[i];if(!shown(k)||(k.kind==st::Kind::Choice&&!st::choice_visible(k,state_.values[i],dev,opt_in())))state_.values[i]=-1;}
+}
+void Bridge::settings_reloaded(){
+  lowered_.changed.clear();remembered_.clear();notice_.clear();notice_also_.clear();notice_anchor_.clear();can_undo_=false;
+  has_retry_=false;write_error_.clear();adopt_state();lower_for_gpu();
+  status_="The settings file changed outside this window and was loaded again.";
 }
 st::Map Bridge::effective(const State& s) const {st::Map m;st::apply_layer(m,s.base);st::apply_layer(m,s.user);for(int i=0;i<st::kKnobCount;++i){st::KVList kv;st::knob_kvs(st::kKnobs[i],s.values[i],kv);for(auto& v:kv)m[v.first]=v.second;}return m;}
 st::Map Bridge::effective() const {return effective(state_);}
@@ -164,7 +170,8 @@ bool Bridge::shown(const st::Knob& k) const {return st::knob_visible(k,dev,opt_i
 bool Bridge::is_collection_intent(const std::string& message){Object o;return Parser{message}.parse(o)&&get<std::string>(o,"type")=="prepareReport";}
 bool Bridge::is_export_intent(const std::string& message){Object o;return Parser{message}.parse(o)&&get<std::string>(o,"type")=="exportReport";}
 bool Bridge::is_cancel_collection_intent(const std::string& message){Object o;if(!Parser{message}.parse(o))return false;auto type=get<std::string>(o,"type");return type=="closeReport"||type=="cancelReport";}
-void Bridge::set_compatibility(GraphicsInspection p,int selected){inspection_=std::move(p);selected_=selected<0?default_adapter(inspection_):selected;compatibility_=assess_compatibility(inspection_,selected_);state_.caps=compatibility_.caps;state_.suggested=compatibility_.model_preset;state_.have_gpu=selected_>=0&&size_t(selected_)<inspection_.adapters.size();if(state_.have_gpu)state_.gpu=inspection_.adapters[selected_].gpu;
+void Bridge::set_compatibility(GraphicsInspection p,int selected){inspection_=std::move(p);selected_=selected<0?default_adapter(inspection_):selected;compatibility_=assess_compatibility(inspection_,selected_);state_.caps=compatibility_.caps;state_.suggested=compatibility_.model_preset;state_.have_gpu=selected_>=0&&size_t(selected_)<inspection_.adapters.size();if(state_.have_gpu)state_.gpu=inspection_.adapters[selected_].gpu;lower_for_gpu();}
+void Bridge::lower_for_gpu(){
   // Values this GPU cannot run are lowered now, named, and written with the next change or at Play.
   static const char* const headline="Lowered to what this GPU can run";
   if(notice_==headline){notice_.clear();notice_also_.clear();}
@@ -371,7 +378,11 @@ std::string Bridge::state_json() const {
         for(auto& n:k.required_on)if(n.key&&c>=n.min_choice){if(!requirements.empty())requirements+="; ";requirements+=std::string("needs ")+n.label;}
       }else{reason=release_reason(k,c,state_.caps,state_.values);requirements=release_requirements(k,c);}
       out+="{\"value\":"+std::to_string(c)+",\"label\":"+q(k.choices[c].label)+",\"apply\":"+q(apply_text(st::transition_apply(k,value,c),!developer))+",\"enabled\":"+b(available)+",\"reason\":"+q(reason)+",\"requirements\":"+q(requirements)+",\"maturity\":"+q(st::choice_maturity(k,c))+"}";}
-    out+="],\"min\":"+std::to_string(k.slider.min)+",\"max\":"+std::to_string(k.slider.max)+",\"step\":"+std::to_string(k.slider.step)+",\"hasOff\":"+b(k.slider.has_off)+",\"onValue\":"+std::to_string(on_value(k))+",\"unit\":"+q(k.slider.unit?k.slider.unit:"")+"}";
+    // What makes the shown choice do nothing, although it is stored: said on the row, never changed silently.
+    std::string note;
+    if(!dev&&st::waits_for_scene(k,value,effective()))note=st::kWaitsForScene;
+    else if(std::string(k.id)=="frame_generation"&&value>0&&scheduling_==Scheduling::Off)note=kSchedulingOff;
+    out+="],\"note\":"+q(note)+",\"min\":"+std::to_string(k.slider.min)+",\"max\":"+std::to_string(k.slider.max)+",\"step\":"+std::to_string(k.slider.step)+",\"hasOff\":"+b(k.slider.has_off)+",\"onValue\":"+std::to_string(on_value(k))+",\"unit\":"+q(k.slider.unit?k.slider.unit:"")+"}";
   }
   std::string gpu=inspection_.adapters.size()>1?"GPU not chosen":"GPU not detected",vram="Not detected",driver="Driver not detected";if(selected_>=0&&size_t(selected_)<inspection_.adapters.size()){auto& a=inspection_.adapters[selected_];gpu=a.gpu.name;driver=a.driver_version.empty()?"Driver not detected":a.driver_version;if(a.dedicated_bytes)vram=std::to_string(a.dedicated_bytes>>30)+" GiB";}
   auto fg=st::lookup(effective(),"fg");std::string fg_label=fg=="0"?"Off":fg=="2"?"2x":fg=="3"?"3x":fg=="4"?"4x":"Unknown";
@@ -381,7 +392,7 @@ std::string Bridge::state_json() const {
   out+="],\"gamePath\":"+q(game_path_)+",\"compatibility\":{\"gpu\":"+q(gpu)+",\"vram\":"+q(vram)+",\"memory\":"+q(compatibility_.memory_text)+",\"driver\":"+q(driver)+",\"warnings\":"+strings(warnings)+",\"details\":"+strings({compatibility_.hardware_text,compatibility_.driver_text,compatibility_.memory_text,compatibility_.adapter_text})+",\"selected\":"+std::to_string(selected_)+",\"adapters\":[";
   for(size_t i=0;i<inspection_.adapters.size();++i){if(i)out+=",";out+="{\"value\":"+std::to_string(i)+",\"label\":"+q(inspection_.adapters[i].gpu.name)+"}";}out+="]}";
   out+=",\"presetDescriptions\":[";for(int p=0;p<st::kPresetCount;++p){if(p)out+=",";out+=q(st::kPresetDesc[p]);}out+="]";
-  out+=",\"version\":"+q(version_)+",\"modStatus\":"+q(mod_status_);
+  out+=",\"version\":"+q(version_)+",\"modStatus\":"+q(mod_status_)+",\"installProblem\":"+q(install_problem_);
   out+=",\"shortcuts\":{";for(size_t i=0;i<kShortcutCount;++i){if(i)out+=",";out+=q(bg3::hotkeys::ids[i])+":"+q(state_.shortcuts[i]);}out+="}";
   // Defaults for the Hotkeys page's "Reset" line (the bridge resets; the page only shows them).
   out+=",\"shortcutDefaults\":{";for(size_t i=0;i<kShortcutCount;++i){if(i)out+=",";out+=q(bg3::hotkeys::ids[i])+":"+q(bg3::hotkeys::defaults[i]);}out+="}";

@@ -216,7 +216,7 @@ inline constexpr Knob kKnobs[] = {
     {"2x", "2x", kCapFg, {{"fg", "2"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart},
     {"3x", "3x", kCapMfg, {{"fg", "3"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart},
     {"4x", "4x", kCapMfg, {{"fg", "4"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart}},
-   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Generated frames make motion smoother but do not raise the rendered frame rate."},
+   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Windows must have hardware-accelerated GPU scheduling on (Settings > System > Display > Graphics); without it no frames are generated. Generated frames make motion smoother but do not raise the rendered frame rate."},
 
   {"rt_intensity", "Mod lighting strength",
    "Blends indirect lighting, local shadows and reflections toward the game's original appearance at lower values.",
@@ -1518,6 +1518,26 @@ inline bool resolve_derived(Map& m) {
   it->second = consumer ? "1" : "0";
   return true;
 }
+
+// A choice that needs the ray-traced scene while nothing builds it (Low plus Water lighting or RTX Hair): it is stored
+// but has no effect yet. The launcher says so instead of showing a plain On.
+inline bool waits_for_scene(const Knob& k, int c, Map effective) {
+  if (k.kind != Kind::Choice || c <= 0 || c >= choice_count(k)) return false;
+  std::vector<const Choice*> todo{&k.choices[c]};
+  bool scene = std::string(k.id) == "rt_geometry";
+  for (size_t at = 0; at < todo.size() && !scene && at < size_t(kKnobCount); ++at)
+    for (const Need& n : todo[at]->need) {
+      if (!n.knob) continue;
+      if (std::string(n.knob) == "rt_geometry") { scene = true; break; }
+      for (const Knob& other : kKnobs)
+        if (std::string(other.id) == n.knob && other.kind == Kind::Choice) todo.push_back(&other.choices[n.min_choice]);
+    }
+  if (!scene || !effective.count("rt_build")) return false;
+  resolve_derived(effective);
+  return effective["rt_build"] == "0";
+}
+inline constexpr const char* kWaitsForScene =
+    "No effect yet: also set Sun shadows, Indirect lighting, Local light shadows or Reflections to a ray-traced level.";
 
 // The full merge the layer does: every layer in order, then derived values.
 inline Map merge_layers(const std::vector<const Map*>& layers, std::vector<std::string>* notes = nullptr) {

@@ -38,6 +38,13 @@ bool write_file_atomic(const std::wstring& path, const std::string& text, std::w
 bool file_exists(const std::wstring& path);
 
 // ---- paths ----
+// The game process reads files through Windows' ANSI functions (the layer in bg3.exe, the shader precompile). The path
+// in that code page: as it is, else its short 8.3 form, else "" when neither can name it.
+bool ansi_exact(const std::wstring& path, unsigned codepage, std::string* out = nullptr);
+std::string ansi_path(const std::wstring& path);
+// What the player is told when the mod's own folder ("" when all is well) cannot be read by the game.
+std::string install_path_problem(const std::string& root_ansi, const std::string& cache_ansi);
+std::string install_path_problem();
 std::wstring exe_dir();    // bin/ (where the layer and its manifest are)
 std::wstring root_dir();   // parent of bin/: bg3rtx.ini, bg3rtx_user.ini
 std::wstring user_ini_path();

@@ -35,6 +35,13 @@ const go=id=>ids.get('nav-'+id).onclick();
 const text=e=>all(e).map(x=>x.textContent||'').join('\n');
 const act=id=>{const e=ids.get(id);assert(e,id+' missing');if(e.type==='checkbox'){e.checked=!e.checked;e.onchange();}else e.onclick();return msg();};
 render(fixture);
+// A note on a setting shows on its row; an install folder the game cannot read shows on Home.
+{
+ render({...fixture,installProblem:'Install it to a folder with plain letters.',settings:fixture.settings.map(s=>s.id==='frame_generation'?{...s,note:'Windows GPU scheduling is off.'}:s)});
+ go('Home');assert(/plain letters/.test(text(ids.get('section-content'))),'install problem on Home');
+ go('Performance');assert(/GPU scheduling is off/.test(text(ids.get('needs-frame_generation')))&&!ids.get('needs-frame_generation').hidden,'note on the row');
+ render(fixture);go('Home');assert(!/plain letters/.test(text(ids.get('section-content'))));
+}
 
 // Shell: the same on every page. Navigation in a fixed order, Play and the version in the sidebar, preset in the header.
 {

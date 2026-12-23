@@ -68,6 +68,8 @@ int main() {
   check(shader_item(si).line == "Ready.", "shaders cached");
   si.status_json = "{\"done\": 71, \"total\": 71, \"compiled\": 0, \"failed\": 2, \"state\": \"done\"}";
   check(shader_item(si).line == "Ready. 2 could not be compiled; the game retries them.", "shader failures");
+  si.started = true; si.status_json = "{\"done\": 0, \"total\": 0, \"compiled\": 0, \"failed\": 0, \"state\": \"unavailable\"}";
+  check(shader_item(si).state == "unavailable" && shader_item(si).line.find("Ready") == std::string::npos, "nothing prepared is not Ready");
   // Policy: jobs and when to run.
   check(jobs_for(true, 32) == 1 && jobs_for(false, 32) == 4 && jobs_for(false, 4) == 1, "jobs");
   Settings playing; playing.while_playing = true;

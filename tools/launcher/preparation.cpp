@@ -186,6 +186,9 @@ Item shader_item(const ShaderInput& in) {
     it.line = failed > 0 ? "Ready. " + std::to_string(int(failed)) + " could not be compiled; the game retries them."
                          : compiled > 0 ? "Ready. " + std::to_string(int(compiled)) + " compiled now." : "Ready.";
     it.detail = driver;
+  } else if (in.started && json_string(in.status_json, "state") == "unavailable") {
+    it.state = "unavailable";
+    it.line = "Could not be prepared here. The game compiles them at its first start, which takes longer.";
   } else if (in.game_running) {
     it.state = "waiting";
     it.line = "The game compiles what it needs while you play.";
@@ -593,8 +596,8 @@ int precompile_main(const std::wstring& status_path, const std::wstring& list_ov
   }
   const std::wstring local = status_path.substr(0, status_path.find_last_of(L'\\'));
   const std::string lists = !list_override.empty()
-                                ? narrow(list_override)
-                                : narrow(root_dir() + L"\\shaders\\precompile.txt") + ";" + narrow(local + L"\\requests.txt");
+                                ? ansi_path(list_override)   // the layer opens them with fopen: ANSI, never UTF-8
+                                : ansi_path(root_dir() + L"\\shaders\\precompile.txt") + ";" + ansi_path(local + L"\\requests.txt");
   SYSTEM_INFO si{};
   GetSystemInfo(&si);
   const int threads = int(std::max<DWORD>(1, si.dwNumberOfProcessors > 2 ? si.dwNumberOfProcessors - 2 : 1));
@@ -609,6 +612,11 @@ int precompile_main(const std::wstring& status_path, const std::wstring& list_ov
   };
   const int failed = fn(lists.c_str(), threads, cb, &track, &cancel);
   if (failed < 0) {
+    write_status(status_path, 0, 0, 0, 0, "unavailable");
+    return 3;
+  }
+  // The packaged list always has requests: none means it could not be read, and nothing was prepared.
+  if (!last_total) {
     write_status(status_path, 0, 0, 0, 0, "unavailable");
     return 3;
   }

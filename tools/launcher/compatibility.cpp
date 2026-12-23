@@ -1,5 +1,12 @@
 #include "compatibility.h"
 #include <sstream>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace launcher {
 int default_adapter(const GraphicsInspection& probe) {
@@ -67,8 +74,21 @@ Compatibility assess_compatibility(const GraphicsInspection& probe, int selected
   return c;
 }
 
+Scheduling scheduling_from(bool found, unsigned long mode) {
+  return !found ? Scheduling::Unknown : mode == 2 ? Scheduling::On : mode == 1 ? Scheduling::Off : Scheduling::Unknown;
+}
+
+Scheduling read_gpu_scheduling() {
+  DWORD mode = 0, size = sizeof mode;
+  const bool found = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", L"HwSchMode",
+                                  RRF_RT_REG_DWORD, nullptr, &mode, &size) == ERROR_SUCCESS;
+  return scheduling_from(found, mode);
+}
+
 std::string graphics_report(const GraphicsInspection& p) {
   std::ostringstream s;
+  const auto hags = read_gpu_scheduling();
+  s << "Hardware-accelerated GPU scheduling: " << (hags == Scheduling::On ? "on" : hags == Scheduling::Off ? "off" : "unknown") << '\n';
   if (!p.error.empty()) s << "Probe error: " << p.error << '\n';
   if (p.adapters.empty()) s << "No graphics adapter information available.\n";
   for (size_t i = 0; i < p.adapters.size(); ++i) {

@@ -35,6 +35,10 @@ class Bridge {
   static bool is_cancel_collection_intent(const std::string& message);
   void set_compatibility(GraphicsInspection inspection, int selected = -1);
   void set_can_play(bool value) { can_play_ = value; }
+  // The settings file changed outside this window and `State` was loaded again: start from it, nothing to undo or retry.
+  void settings_reloaded();
+  void set_scheduling(Scheduling value) { scheduling_ = value; }
+  void set_install_problem(std::string text) { install_problem_ = std::move(text); }
   void set_status(std::string text) { status_ = std::move(text); }
   // Settings that wait for a game restart, by name (the host compares the file with what the running game started
   // with). `others` counts changed startup keys that belong to no visible setting.
@@ -45,6 +49,8 @@ class Bridge {
   // dev=1: the developer Experimental disclosure. Release: the "Show experimental options" opt-in.
   bool dev = false, experimental = false;
  private:
+  void adopt_state();       // hotkeys, developer and opt-in modes, and the values this page shows, from state_
+  void lower_for_gpu();
   // What Undo restores: everything a click can change.
   struct Undo { std::vector<int> values; int preset = 0; std::array<std::string, kShortcutCount> shortcuts; std::string dlss5_runtime_path; bool experimental = false; };
   // A write that failed, kept as it was for Retry.
@@ -67,6 +73,8 @@ class Bridge {
   std::vector<std::string> notice_also_, restart_names_;
   int restart_others_ = 0;
   std::string status_, game_path_, report_hint_, mod_status_ = "Not checked", version_ = display_version("");
+  Scheduling scheduling_ = Scheduling::Unknown;
+  std::string install_problem_;
   bool can_play_ = false, report_visible_ = false;
   GraphicsInspection inspection_;
   Compatibility compatibility_;

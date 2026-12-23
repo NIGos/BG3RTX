@@ -27,7 +27,8 @@ control is in [the settings guide](docs/USER_SETTINGS.md).
 
 - Windows 10 or 11, 64-bit.
 - An NVIDIA GeForce RTX card. **Tested only on RTX 5090.** Other RTX cards should work but are untested.
-  Frame Generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. AMD and Intel cards are not supported.
+  Frame Generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. It also needs Windows hardware-accelerated GPU
+  scheduling on (Settings > System > Display > Graphics; restart the PC). AMD and Intel cards are not supported.
 - An NVIDIA Game Ready driver. The test driver is 621.01: a reference, not a minimum.
 - Baldur's Gate 3 on Steam with the **Vulkan** renderer (`bin\bg3.exe`), tested with game version 4.1.1.7631656.
   GOG copies should work through **Choose folder…** in the launcher but are untested.

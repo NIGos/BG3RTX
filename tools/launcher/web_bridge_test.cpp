@@ -634,6 +634,29 @@ int main(int argc,char** argv){
     bridge.handle("{\"type\":\"adapter\",\"value\":0}");check(s.values[fg]==0);
     bridge.handle("{\"type\":\"adapter\",\"value\":1}");check(s.values[fg]==1&&bridge.state_json().find("Lowered to what")==std::string::npos);
   }
+  // Rows say when a stored choice does nothing: no ray-traced scene (Low), or Windows GPU scheduling off.
+  {
+    auto row=[](const std::string& json,const char* id){auto at=json.find("\"id\":\""+std::string(id)+"\"");at=json.find("\"note\":\"",at);return json.substr(at+8,json.find("\",\"min\"",at)-at-8);};
+    for(const char* id:{"exp_water","exp_hair_groom_primary","scene_handout","exp_native_coverage","rt_geometry"})for(int p=0;p<st::kPresetCount;++p){
+      launcher::State s;s.caps=~0u;s.base=st::code_defaults();s.base["dev"]="0";s.preset=p;s.values=st::preset_values(p);launcher::web::Bridge bridge(s,launcher::web::Hooks{});
+      check(row(bridge.state_json(),"exp_water").empty());
+      bridge.handle("{\"type\":\"set\",\"id\":\""+std::string(id)+"\",\"value\":1}");
+      check(s.values[st::knob_index(id)]==1);
+      check((row(bridge.state_json(),id).find("No effect yet")!=std::string::npos)==(p==st::kLow));
+      if(p==st::kLow){bridge.handle("{\"type\":\"set\",\"id\":\"sun_shadows\",\"value\":1}");check(row(bridge.state_json(),id).empty());}
+    }
+    launcher::State s;s.caps=~0u;s.base=st::code_defaults();s.base["dev"]="0";s.values=st::preset_values(st::kHigh);launcher::web::Bridge bridge(s,launcher::web::Hooks{});
+    check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_scheduling(launcher::Scheduling::On);check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_scheduling(launcher::Scheduling::Off);check(row(bridge.state_json(),"frame_generation").find("GPU scheduling is off")!=std::string::npos);
+    bridge.handle("{\"type\":\"set\",\"id\":\"frame_generation\",\"value\":0}");check(row(bridge.state_json(),"frame_generation").empty());
+    bridge.set_install_problem("moved");check(bridge.state_json().find("\"installProblem\":\"moved\"")!=std::string::npos);
+    // Hunt 3 P4: the file changed elsewhere: this window continues from it, with no Undo back to its older values.
+    bridge.handle("{\"type\":\"set\",\"id\":\"rt_intensity\",\"value\":90}");
+    s.user_text="preset=low\n";s.user=st::parse_ini(s.user_text);s.preset=st::kLow;s.values=s.loaded=st::preset_values(st::kLow);
+    bridge.settings_reloaded();check(bridge.state_json().find("was loaded again")!=std::string::npos);
+    bridge.handle("{\"type\":\"undo\"}");check(s.values[st::knob_index("rt_intensity")]==100&&s.preset==st::kLow);
+  }
   // Each Frame Generation choice says how it applies from the current value (on or off: restart; 2x/3x/4x: at once).
   for (int from=0;from<4;++from){
     launcher::State fg;fg.caps=~0u;fg.values=st::preset_values(st::kUltra);auto i=st::knob_index("frame_generation");fg.values[i]=from;

@@ -231,6 +231,8 @@ static void rebuild() {
         for(const auto& n:k.choices[ch].need)if(n.knob){auto j=st::knob_index(n.knob);if(j>=0){if(!need.empty())need+="\n";need+=std::string(k.choices[ch].label)+(k.dev_only?": requires ":": Requires ")+st::kKnobs[j].label+(k.dev_only?" ":": ")+st::kKnobs[j].choices[n.min_choice].label;}}
       }
       for(const auto& n:k.required_on)if(n.key){if(!need.empty())need+="\n";need+="Requires "+std::string(n.label);}
+      if(!g.dev&&st::waits_for_scene(k,g.st.values[i],effective_settings()))need=st::kWaitsForScene+std::string(need.empty()?"":"\n")+need;
+      if(std::string(k.id)=="frame_generation"&&g.st.values[i]>0&&read_gpu_scheduling()==Scheduling::Off)need=kSchedulingOff+std::string(need.empty()?"":"\n")+need;
       if(!need.empty()){int lines=1+int(std::count(need.begin(),need.end(),'\n'));int height=24*lines+24*int(need.size()/std::max(30,w/9));label(g.body,widen(need),32,y,w-32,height);y+=height+8;}
       if(std::string(k.id)=="dlss5_nr"){
         label(g.body,L"DLSS 5 runtime file",32,y,w-32,24,true);y+=28;
@@ -296,6 +298,8 @@ static bool save(bool) {
   // Only what the player just turned up can refuse a save; what was already in the file never does.
   const auto refused=st::refused_choices(g.st.values,g.saved,preview.values,save_caps);
   if(!refused.empty()){std::wstring t=L"Settings not saved. Check these requirements:\n";for(auto& b:refused)t+=L"\n"+widen(b);MessageBoxW(g.wnd,t.c_str(),L"Review requirements",MB_OK|MB_ICONWARNING);return false;}
+  // Never write this window's older values over a file a text editor or another launcher changed meanwhile.
+  if(std::string disk;read_file(user_ini_path(),disk)&&disk!=g.st.user_text){status(L"Settings not saved. The settings file changed outside this window. Close this window and open BG3RTX again to load it.");return false;}
   State candidate=g.st;candidate.values=preview.values;
   auto forced=forced_keys(candidate);forced.insert(forced.end(),preview.required_keys.begin(),preview.required_keys.end());
   g.ab_selection.append(forced);
@@ -438,7 +442,7 @@ static int run_window(HINSTANCE inst,const std::wstring& game_arg) {
   g.experimental=st::map_int(saved_settings(),"experimental_options",0)==1;
   g.saved_experimental=g.experimental;
   g.st.values=st::presentation_values(saved_settings(),g.dev,opt_in());g.saved=g.st.values;g.saved_preset=g.st.preset;
-  if(g_review.empty())lower_for_gpu();
+  if(g_review.empty()){lower_for_gpu();if(const auto problem=install_path_problem();!problem.empty())g.message=widen(problem);}
   g.dir=game_arg.empty()?saved_game_dir():game_arg;if(!valid_game_dir(g.dir)&&g_screenshot.empty())g.dir=detect_game_dir();g.saved_dir=g.dir;
   std::string state;read_file(ui_path(),state);auto config=st::parse_ini(state);g.stage=std::clamp(std::atoi(st::lookup(config,"onboarding").c_str()),0,4);
   if(g.stage<4&&game_arg.empty()&&!st::lookup(config,"onboarding_game").empty())g.dir=widen(st::lookup(config,"onboarding_game"));

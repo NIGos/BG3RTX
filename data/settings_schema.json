@@ -97,7 +97,7 @@
      "description": "Adds generated frames between rendered frames for smoother motion.",
      "apply": "restart", "apply_note": "Restart when turning Frame Generation on or off; multiplier changes apply after saving", "advanced": false, "experimental": false, "developer": false,
      "category": "Performance", "summary": "Adds generated frames between rendered frames for smoother motion.",
-     "details": "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Generated frames make motion smoother but do not raise the rendered frame rate.",
+     "details": "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Windows must have hardware-accelerated GPU scheduling on (Settings > System > Display > Graphics); without it no frames are generated. Generated frames make motion smoother but do not raise the rendered frame rate.",
      "cost": {"status": "Unknown", "gpu": "Unknown", "vram": "Unknown", "provenance": "No qualified measurement available."},
      "required_on": {},
      "required_from_choice": {},

@@ -36,5 +36,12 @@ Compatibility assess_compatibility(const GraphicsInspection&, int selected = -1)
 // one (discrete, ray tracing, NVIDIA first, as best_gpu). A tie of different models at the top returns -1 so
 // the user chooses; two cards of the same model take the first. A discrete RTX next to an iGPU is not a tie.
 int default_adapter(const GraphicsInspection&);
+// Windows hardware-accelerated GPU scheduling, which Frame Generation needs. Read only; absent = Unknown.
+enum class Scheduling { Unknown, Off, On };
+Scheduling scheduling_from(bool found, unsigned long mode);   // HwSchMode: 2 on, 1 off
+Scheduling read_gpu_scheduling();
+inline constexpr const char* kSchedulingOff =
+    "Windows hardware-accelerated GPU scheduling is off, so no frames are generated. Turn it on in Windows Settings > "
+    "System > Display > Graphics, then restart the PC.";
 std::string graphics_report(const GraphicsInspection&);
 } // namespace launcher
