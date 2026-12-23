@@ -1,60 +1,56 @@
 ﻿# Release candidate check
 
-Date: 2026-11-24 20:57:34 +01:00. Commit: 3dc3ed675f4b236e2e4f4c373a9ed31ea581a950.
+Date: 2026-12-23 21:19:25 +01:00. Commit: 21a3a344dce64b0cd409b8b41ece392a89018166.
 Source state at start: clean tracked files (untracked files excluded).
-Result: PASS with 1 skipped row. Candidate version: rc-20261124-3dc3ed67-074d02b3.
+Result: PASS with 1 skipped row. Candidate version: rc-20261223-21a3a344-f1777784.
 
 Rerun: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify_rc.ps1`.
 
 | Item | Result | Evidence |
 |---|---|---|
 | Build | PASS | Core, launcher and lean layer built from this tree; diagnostics OFF. No shader compile or game run. |
-| Archive | PASS | Real ZIP, 73.71 MiB; SHA256 23b4d65c109c0a96f945c298c881e95e7adeed41a5dc6f65180da498509408a4; symbols kept in separate archive. |
+| Archive | PASS | Real ZIP, 73.76 MiB; SHA256 31549e1fa428bead741cb7920d625fd8d10e87d24becc51cadf64db94901b3de; symbols kept in separate archive. |
 | Manifest | PASS | 230 files; expected 230 (delta 0); 0 differences across ZIP / extracted / files.txt / source plan. Runtime source dependencies covered. |
 | Hashes | PASS | 12 shipped DLLs and launcher match build/copy sources; 227 verbatim files checked; 9 Streamline DLLs match production SDK. |
 | Exclusions | PASS | 0 symbols, developer tools, SDK payloads, Aftermath DLLs, Python or unexpected binaries. Private symbols outside player ZIP. |
 | Licences | PASS | 16 required notices plus project licences and font OFL present, verbatim hashes checked; README licence lines 3-4 PASS. |
-| Version | PASS | rc-20261124-3dc3ed67-074d02b3; commit matches HEAD; layer lean. |
+| Version | PASS | rc-20261223-21a3a344-f1777784; commit matches HEAD; layer lean. |
 | Install | PASS | 230 real payload files hash-match after install; fake game unchanged; 3 original collisions backed up. |
 | Update | PASS | 230 files hash-match after same-candidate update; corrupted installed DLL repaired; original backups, settings and unrelated file preserved. |
 | Uninstall | PASS | 5/5 original files restored byte-for-byte; fake game unchanged; no owned payload/metadata remains. |
-| Setup | SKIPPED | skipped: another BG3RTX install present (C:\Users\quali\AppData\Local\Programs\BG3RTX\, 0.9.6-beta). The compiled Setup was not run, so it is not qualified here: run verify_rc on a PC without a BG3RTX install, or uninstall it first. |
+| Setup | SKIPPED | skipped: another BG3RTX install present (C:\Users\quali\AppData\Local\Programs\BG3RTX\, 0.9.6-beta from VERSION.txt; Apps entry says 0.9.6-hairtest10). The compiled Setup was not run, so it is not qualified here: run verify_rc on a PC without a BG3RTX install, or uninstall it first. |
 | Cleanup | PASS | Owned TEMP test tree deleted; no existing installation, cache, shortcuts or game files changed. Setup Apps cleanup is checked in the Setup row. |
 
-Archive: E:\Storage\Code Projects\BG3RTX\.claude\worktrees\release-097\.scratch\rc\20261124-205552-074d02b3\BG3RTX-rc-20261124-3dc3ed67-074d02b3.zip
+Archive: E:\Storage\Code Projects\BG3RTX\.claude\worktrees\h3-int\.scratch\rc\20261223-211631-f1777784\BG3RTX-rc-20261223-21a3a344-f1777784.zip
 
 Scope: real ZIP legacy install.ps1/uninstall.ps1 route, no shortcut, settings retained. Update reapplies this candidate, not a different release.
 Only synthetic installer child shells mock named-process discovery, as release_install_test.py does; build process guards remain real. No game or payload binary executes.
 Setup row covers compiled Inno setup/update/uninstall in TEMP, with shortcuts disabled and isolated LOCALAPPDATA; only PASS qualifies that route. No fresh-PC, signing, shortcut UI, locked-file, interruption, game/visual acceptance or release/upload approval is claimed.
 Git metadata is read-only. Generated archives, symbols and logs remain under .scratch/rc and must not be added to Git.
 
-## Release readiness: 0.9.7-beta (from main 4955eba7 = 7ee3f9cf plus docs: level vote on, fixes since b7532c90)
+## Release readiness: 0.9.8-beta (from main 21a3a344: hunt round 3 fixes, no new effect)
 
 Hand-written; `verify_rc.ps1` keeps this section when it rewrites the table above. Not a release approval.
-User decision 2026-11-15: finalise for release, RTX Hair Off by default. Nothing is uploaded, tagged or installed by agents.
-User decision 2026-11-21: publishing is an upload to Nexus Mods only (Files tab), no GitHub release; the repository
-https://github.com/NIGos/BG3RTX is public (source code, GPL-3.0-or-later with the NVIDIA exception).
-User decision 2026-11-24: 0.9.6-beta is published on Nexus (built from b7532c90); the fixes since then ship as 0.9.7-beta.
-Notes: [RELEASE_NOTES_0.9.7.md](RELEASE_NOTES_0.9.7.md) (what changed since 0.9.6-beta) and
-[RELEASE_NOTES_0.9.6.md](RELEASE_NOTES_0.9.6.md), sources in [RELEASE_EVIDENCE_0.9.6.md](RELEASE_EVIDENCE_0.9.6.md).
+Publishing is an upload to Nexus Mods only, by the user (2026-11-21); the source repository is public.
+User, 2026-12-23: 0.9.7-beta (3dc3ed67) is published on Nexus; the round 3 fixes ship as 0.9.8-beta.
+Notes: [RELEASE_NOTES_0.9.8.md](RELEASE_NOTES_0.9.8.md).
 
-### Candidate (built offline from branch claude/release-0.9.7, lean layer, not installed, not run)
+**READY_FOR_LIVE, not qualified: this build has never run in the game, and no build has run on Hotfix 11 (2026-12-10).**
+Before publishing: `package_smoke` on this ZIP, both `release_final` jobs, Setup and the launcher window opened by hand.
+The gate table and "Not verified" below are the evidence of earlier versions.
 
-| Artifact (worktree `.claude/worktrees/release-097`) | Bytes | SHA-256 |
+### Candidate (built offline from main 21a3a344, lean layer, not installed, not run)
+
+| Artifact (worktree `.claude/worktrees/h3-int`) | Bytes | SHA-256 |
 |---|---|---|
-| `dist/BG3RTX-0.9.7-beta.zip` (230 files) | 77667994 | 9c14cfc84aa6bc22068578b948d00dc58483d10025d7a76f368dba064799e570 |
-| `dist/BG3RTX-0.9.7-beta-symbols.zip` (private) | 31048461 | b401b399c03a6541c4c4d45f67c109b6aac16f32ec30daf9025f0e13e3c21305 |
-| `.scratch/setup-0.9.7-beta/BG3RTX-0.9.7-beta-Setup.exe` (Inno 6.7.3, unsigned) | 57676750 | 8949d4bd57bd81aa7d70a6f93d9aa34d3e71f8608ae0ea58e04a04b57325837b |
+| `dist/BG3RTX-0.9.8-beta.zip` (230 files) | 77336144 | f68fa214995f3d1ac5f9ee8f36385b81c26704f8384b583084fe576b4fea6b2c |
+| `dist/BG3RTX-0.9.8-beta-symbols.zip` (private) | 31503558 | f61bcab166a458852a39a9a2e1a9b9a543ebfe51f1115c174dac45aeb15e964e |
+| `.scratch/setup-0.9.8-beta/BG3RTX-0.9.8-beta-Setup.exe` (Inno 6.7.3, unsigned) | 57722471 | 4d0f219dd6b70e3aff656219ce0719f3f50282b7d1c1e774725879ac73202a46 |
 
-`VERSION.txt`: BG3RTX 0.9.7-beta, commit 3dc3ed67, layer lean, built 2026-11-24 20:55. Packaged `bg3rtx.ini`:
-`assetdb_level_vote=1`; no `granny2*`. Nexus upload set (main checkout): `.scratch/release/v0.9.7-beta/`
-(Portable.zip = the ZIP above; Setup.zip 57188256 bytes, 81dde30927267ad55ddd5c7467b4d9c7f505477071c1f65283833ca2fcfbda97;
-`SHA256SUMS.txt`, `PUBLISH.md`). verify_rc above (rc-20261124-3dc3ed67-074d02b3) ran on commit 3dc3ed67.
-
-Since b7532c90 (the published 0.9.6-beta): `assetdb_level_vote` On in Medium, High and Ultra (level recognised from the
-game's lights after Patch 8, fast re-votes after a load), Play on a fresh install saves the preset, restart notices for
-Hair shadows and Detailed logging, 71 of 71 VT alpha masks load, tracker pool erase before the driver destroy, stale
-level cleared. Older candidates: `.scratch/old_rc_7ee3f9cf_misnamed/` (the same code built as 0.9.6-beta by mistake on
+Nexus upload set (main checkout): `.scratch/release/v0.9.8-beta/` (Portable.zip = the ZIP above; Setup.zip 57223650 bytes,
+d55f2e89008ced72fb5fd921ac97c236a3a6c5dc097a3f0361af45cf609c224d). merge-green of 21a3a344: 252 of 252 tests, 0 skipped.
+Published 0.9.7-beta ZIP: 9c14cfc84aa6bc22068578b948d00dc58483d10025d7a76f368dba064799e570 (`.scratch/release/v0.9.7-beta/`).
+Older candidates: `.scratch/old_rc_7ee3f9cf_misnamed/` (the same code built as 0.9.6-beta by mistake on
 2026-11-24, never published), `.scratch/old_rc_b7532c90/` (the published 0.9.6-beta Nexus set), `.scratch/old_rc_9ae2ede3/`
 (the build the user installed and tested), `.scratch/old_rc_122493b1/`, `.scratch/old_rc_3ed4ec08/`, `.scratch/old_rc_08cb1e99/`,
 `.scratch/old_rc_745a1fff/`.
