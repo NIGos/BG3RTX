@@ -1,6 +1,7 @@
 """Failure-inject production Vulkan initialization bodies with a fake host (no GPU)."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -8,9 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def function(path, name):
+def function(path, name, returns="bool"):
     text = (ROOT / path).read_text(encoding="utf-8")
-    start = text.index("bool " + name + "(")
+    start = re.search(rf"^{returns} {name}\([^;]*?\) {{", text, re.M).start()   # the definition, not a declaration
     brace = text.index("{", start)
     depth, end = 1, brace + 1
     while depth:
@@ -24,6 +25,8 @@ class CoreResourceTests(unittest.TestCase):
         fixture = (ROOT / "tests/core_resource_init_fixture.cpp").read_text(encoding="utf-8")
         for name in ("make_layout", "ensure_ls_layout", "ensure_rf_layout"):
             fixture = fixture.replace("// INSERT " + name, function("core/gi.cpp", name))
+        for name in ("retire_pipeline", "retire_pipe"):
+            fixture = fixture.replace(f"// INSERT {name}\n", function("core/gi.cpp", name, "void") + "\n")
         fixture = fixture.replace("// INSERT ensure", function("core/emissive.cpp", "ensure"))
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "init.cpp"
