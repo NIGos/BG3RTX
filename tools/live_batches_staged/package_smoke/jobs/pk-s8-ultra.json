@@ -228,10 +228,7 @@
     "\\[cascade\\] could not allocate",
     "skipped: no variant for",
     "set 1 [1-9]\\d* out-of-range reads skipped",
-    "\\[hit material pool basis\\] over kBasisCapBytes",
-    "the main checkout",
-    "\\[vt alpha\\] [1-9][0-9]* masks loaded",
-    "BG3RTX[\\\\/]data[\\\\/]assetdb"
+    "\\[hit material pool basis\\] over kBasisCapBytes"
   ],
   "expect_runner": [
     "\\[window-mode\\].*visible_unfocused",
