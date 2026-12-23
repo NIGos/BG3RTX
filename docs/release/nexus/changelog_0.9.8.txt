@@ -1,0 +1,25 @@
+Version 0.9.8-beta
+
+Launcher and installer
+- Play is no longer refused on RTX 20, 30 and 40 cards ("... is unavailable on this GPU"). Options your card cannot run are lowered and named.
+- Workstation cards (for example RTX 5000 Ada) are recognised as the right series.
+- A choice that has no effect yet says why (no ray tracing on Low, Windows GPU scheduling off).
+- Settings changed outside an open launcher window are no longer overwritten.
+- Problem reports work while the game runs, and keep the start and the end of a long log.
+- Uninstall also removes the launcher's own window data.
+
+Stability
+- Install and user folders with accents or other special characters work. A folder that cannot work is named with the way out.
+- Ray tracing recovers after a failed memory allocation or a dropped frame, instead of staying wrong until a restart.
+- Without Frame Generation support the game keeps its own DLSS.
+- Hotkeys act only while the game window has the focus.
+
+RTX Hair (beta, off by default)
+- Styles whose converted file is missing are converted again, and a disk error is no longer remembered as "cannot be converted".
+
+Known
+- Water lighting above about 5.2 million rendered pixels (for example 4K without upscaling) keeps the game's own water.
+- Opacity micromaps (a foliage shadow speed-up) are still not active in the downloads. Foliage shadows work, without the speed-up.
+- Tested only on an RTX 5090 with driver 621.01.
+
+Source code: https://github.com/NIGos/BG3RTX (GPL-3.0-or-later with the NVIDIA SDK exception).
