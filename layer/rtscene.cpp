@@ -39,6 +39,8 @@
 #include "../common/hair_cost_epoch.h"
 #include "../common/scene_handout_layout.h"
 #include "../common/scene_handout.h"
+#include "../common/vram_compact.h"
+#include "../common/vram_guard.h"
 
 #include <intrin.h>
 
@@ -103,7 +105,7 @@ uint32_t g_since_build = 0;
 uint64_t g_last_frame = UINT64_MAX;   // frame the scene was last recorded in
 std::atomic<uint64_t> g_tlas_frame{0};
 bool g_logged_first = false;
-bool g_failed = false;
+vram_compact::FailureRetry g_fail;   // the legacy build could not allocate: no scene until the next try (rt_on_present)
 
 // XFB -> world conversion (shaders/rt/xfb_to_world.hlsl), push descriptors.
 VkDescriptorSetLayout g_dsl = VK_NULL_HANDLE;
@@ -1019,6 +1021,7 @@ void rt_device_destroyed(DeviceData* dd) {
     std::lock_guard<std::mutex> lock(g_mu);
     release_all();
     release_dummy_tlas();
+    g_fail = {};
     if (auto* ring = static_cast<water::BuildCameraRing*>(persist(water::kBuildCameraKey, sizeof(water::BuildCameraRing)))) {
       water::BuildCameraLock lock(*ring);
       ring->buffer = 0;
@@ -1050,7 +1053,7 @@ void rt_device_destroyed(DeviceData* dd) {
 bool rt_enabled() { return g_rt.load(); }
 
 bool rt_capture_wanted() {
-  if (!g_rt || g_failed || !cfg_hot(CfgHot::rt_build)) return false;
+  if (!g_rt || g_fail.failed || !cfg_hot(CfgHot::rt_build)) return false;
   std::lock_guard<std::mutex> lock(g_mu);
   return g_last_frame != frame_index();
 }
@@ -1523,8 +1526,8 @@ void rt_after_capture(VkCommandBuffer cmd, const RtCapture& cap) {
       (want_refit ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
   VkDeviceAddress verts = buffer_address(xfb), averts = verts + cap.alpha_base;
   if (!ensure_tlas() || !ensure_blas(prims, aprims, geoms, stride, flags, verts, averts)) {
-    g_failed = true;
-    log("[rt] acceleration structure allocation failed; scene building stopped");
+    const uint64_t delay = g_fail.fail(frame_index());
+    log("[rt] acceleration structure allocation failed; scene building stopped for %llu frames", (unsigned long long)delay);
     release_all();
     if (auto* ring = static_cast<water::BuildCameraRing*>(persist(water::kBuildCameraKey, sizeof(water::BuildCameraRing)))) {
       water::BuildCameraLock lock(*ring);
@@ -1636,6 +1639,7 @@ void rt_after_capture(VkCommandBuffer cmd, const RtCapture& cap) {
   g_aprims_sum += aprims;
   g_alpha_draws_sum += cap.alpha_draws;
   g_blas_valid = true;
+  g_fail.ok();
   g_legacy_rec = legacy_rec;
   g_split_valid = false;
   commit_scene_slot(scene_slot, g_tlas, legacy_set, false, legacy_rec);
@@ -2058,8 +2062,11 @@ void rt_on_present() {
   }
   // Compile (and recompile after edits) on the present thread, not while
   // the game records.
-  if (!g_failed && cfg_hot(CfgHot::rt_build)) ensure_pipeline();
-  if (!g_failed && cfg_int("rt_cascade_casters", 0) &&
+  if (g_fail.failed && frame_index() >= g_fail.until && vram_fits(vram_guard::kAsChunks, 64ull << 20) && g_fail.retry(frame_index()))
+    log("[rt] frame %llu: scene building is tried again after its allocation failure (try %u)",
+        (unsigned long long)frame_index(), g_fail.count);
+  if (!g_fail.failed && cfg_hot(CfgHot::rt_build)) ensure_pipeline();
+  if (!g_fail.failed && cfg_int("rt_cascade_casters", 0) &&
       ensure_pipeline_file("rt/xfb_to_world_ortho.hlsl", g_ortho_pipe, g_ortho_gen)) {
     g_pl_live = g_pl;
     g_ortho_live = g_ortho_pipe;
