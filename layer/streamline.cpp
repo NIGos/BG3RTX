@@ -634,14 +634,54 @@ std::atomic<uint32_t> g_gpa_redirects{0};
 //   2  shared (default): Streamline initialises NGX first; the game's Init*
 //      returns success without re-initialising and its Shutdown* is a no-op,
 //      so its DLSS SR features are created on Streamline's NGX instance.
+//      Where DLSS-G is not supported Streamline never initialises NGX: the
+//      game's own Init* and Shutdown* then run (common/sl_init_trigger.h).
 int game_ngx_mode() { return g_sl_init ? cfg_int("fg_game_ngx", 2) : 0; }
+std::atomic<sl_init::NgxOwner> g_ngx_owner{sl_init::NgxOwner::Undecided};   // decided in finish_device
+std::atomic<bool> g_game_ngx_ran{false};   // the game's own Init was forwarded: so is its Shutdown
 int64_t ngx_unsupported() { return int64_t(int32_t(0xBAD00001)); }   // NVSDK_NGX_Result_FAIL_FeatureNotSupported
 int64_t ngx_success() { return 1; }                                  // NVSDK_NGX_Result_Success
 // The game's NGX Init while shared: with sl_init_after_create=1 Streamline's
 // NGX is created here (common/sl_init_trigger.h), then success as above.
-int64_t ngx_init_shared() {
-  sl_game_ngx_init();
-  return ngx_success();
+// The exports take 5 to 11 integer or pointer arguments; twelve 64-bit slots
+// forward any of them unchanged under the x64 calling convention.
+using NgxFn = int64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t);
+struct NgxExport { std::string name; FARPROC real = nullptr; };
+constexpr size_t kNgxExports = 8;       // Init, Init_Ext, Init_Ext2, Init_ProjectID, Shutdown, Shutdown1...
+NgxExport g_ngx_exports[kNgxExports];   // an entry is written once, before its stub is handed out
+
+template <size_t I, bool Init>
+int64_t ngx_stub(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h,
+                 uint64_t i, uint64_t j, uint64_t k, uint64_t l) {
+  if (Init) sl_game_ngx_init();
+  const bool forward = Init ? sl_init::forward_game_init(g_ngx_owner.load(), g_dd != nullptr) : g_game_ngx_ran.load();
+  if (!forward) return ngx_success();
+  const NgxExport& x = g_ngx_exports[I];
+  if (!x.real) return ngx_unsupported();
+  if (Init) g_game_ngx_ran = true;
+  const int64_t r = reinterpret_cast<NgxFn>(x.real)(a, b, c, d, e, f, g, h, i, j, k, l);
+  log("[sl] %s forwarded to the game's NGX (Streamline has none on this device): 0x%08x", x.name.c_str(), unsigned(r));
+  return r;
+}
+
+template <bool Init, size_t... I>
+FARPROC ngx_stub_at(size_t n, std::index_sequence<I...>) {
+  static const NgxFn stubs[] = {&ngx_stub<I, Init>...};
+  return reinterpret_cast<FARPROC>(stubs[n]);
+}
+
+FARPROC ngx_shared_stub(HMODULE mod, const char* name, bool init) {
+  static std::mutex mu;
+  std::lock_guard<std::mutex> lock(mu);
+  for (size_t n = 0; n < kNgxExports; ++n) {
+    NgxExport& x = g_ngx_exports[n];
+    if (x.name.empty()) x = {name, GetProcAddress(mod, name)};
+    if (x.name != name) continue;
+    const auto all = std::make_index_sequence<kNgxExports>{};
+    return init ? ngx_stub_at<true>(n, all) : ngx_stub_at<false>(n, all);
+  }
+  return nullptr;   // more names than the SDK has: the caller passes them through
 }
 
 FARPROC WINAPI hk_GetProcAddress_game(HMODULE mod, LPCSTR name) {
@@ -651,8 +691,7 @@ FARPROC WINAPI hk_GetProcAddress_game(HMODULE mod, LPCSTR name) {
     bool shutdown = !strncmp(name, "NVSDK_NGX_VULKAN_Shutdown", 25);
     FARPROC repl = nullptr;
     if (mode == 1 && init) repl = reinterpret_cast<FARPROC>(&ngx_unsupported);
-    if (mode == 2 && shutdown) repl = reinterpret_cast<FARPROC>(&ngx_success);
-    if (mode == 2 && init) repl = reinterpret_cast<FARPROC>(&ngx_init_shared);
+    if (mode == 2 && (init || shutdown)) repl = ngx_shared_stub(mod, name, init);
     static std::mutex mu;
     static std::set<std::string> seen;
     {
@@ -1949,14 +1988,27 @@ static void finish_device(SlDeviceScratch* s, DeviceData* dd) {
   sl::Result sr = g_sl.SetVulkanInfo(vi);
   log("[sl] slSetVulkanInfo: %s (interposer Vulkan lookups redirected below us: %u)", res_str(sr),
       g_gpa_redirects.load());
-  if (sr != sl::Result::eOk) return;
+  if (sr != sl::Result::eOk) {
+    g_ngx_owner = sl_init::NgxOwner::Game;
+    return;
+  }
   patch_modules();
 
   sl::AdapterInfo ai{};
   ai.vkPhysicalDevice = dd->physical;
   sl::Result sup = g_sl.IsFeatureSupported(sl::kFeatureDLSS_G, ai);
   log("[sl] DLSS-G supported on this adapter: %s", res_str(sup));
-  if (sup != sl::Result::eOk) return;
+  bool dlssg_loaded = false;
+  if (!g_sl.IsFeatureLoaded || g_sl.IsFeatureLoaded(sl::kFeatureDLSS_G, dlssg_loaded) != sl::Result::eOk)
+    dlssg_loaded = false;
+  g_ngx_owner = sl_init::ngx_owner(true, sup == sl::Result::eOk ? sl_init::DlssgSupport::Ok
+                                   : sup == sl::Result::eErrorOSDisabledHWS ? sl_init::DlssgSupport::HwsDisabled
+                                                                            : sl_init::DlssgSupport::No, dlssg_loaded);
+  if (sup != sl::Result::eOk) {
+    log("[sl] Frame Generation is off on this system; NGX is initialised by %s",
+        g_ngx_owner == sl_init::NgxOwner::Streamline ? "Streamline" : "the game");
+    return;
+  }
 
   auto ff = [](sl::Feature f, const char* n) {
     void* p = nullptr;
@@ -2039,6 +2091,7 @@ void sl_device_destroy(DeviceData* dd) {
   // A replacement device must not use the cleared SDK table. A fresh instance
   // may initialize Streamline again and gather a fresh set of requirements.
   g_sl_init = false;
+  g_ngx_owner = sl_init::NgxOwner::Undecided;
   g_sl_instance = VK_NULL_HANDLE;
   g_req = {};
   g_have_of_queue = false;

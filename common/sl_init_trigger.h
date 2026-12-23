@@ -27,4 +27,27 @@ inline bool init_now(int at, bool after_create, Trigger t) {
   return after_create ? t == Trigger::GameNgxInit : t == Trigger::DeviceQueue;
 }
 
+// Who initialises NGX when the game's Init is shared (fg_game_ngx=2). sl.common
+// calls NVSDK_NGX_VULKAN_Init only for a supported plugin that needs NGX, and of
+// the features loaded here only DLSS-G does (SDK 2.14.16 commonEntry.cpp,
+// updateCommonEmbeddedJSONConfig: adapter, driver and OS). On any other machine
+// answering the game "success" would leave NGX uninitialised: no DLSS, no RR.
+enum class NgxOwner { Undecided, Streamline, Game };
+enum class DlssgSupport { Ok, HwsDisabled, No };   // slIsFeatureSupported(DLSS-G)
+
+// Hardware scheduling off is no part of sl.common's test, so NGX exists then. But
+// slIsFeatureSupported reports it before the driver, OS and failed-NGX cases;
+// those unload the plugin, so it must still be loaded.
+inline NgxOwner ngx_owner(bool set_vulkan_info_ok, DlssgSupport support, bool dlssg_loaded) {
+  const bool streamline = set_vulkan_info_ok &&
+      (support == DlssgSupport::Ok || (support == DlssgSupport::HwsDisabled && dlssg_loaded));
+  return streamline ? NgxOwner::Streamline : NgxOwner::Game;
+}
+
+// The game's Init runs for real when Streamline will not provide NGX. Undecided
+// with a Streamline device: its init is still to come (sl_init_at=1).
+inline bool forward_game_init(NgxOwner owner, bool streamline_device) {
+  return owner == NgxOwner::Game || (owner == NgxOwner::Undecided && !streamline_device);
+}
+
 }  // namespace bg3::sl_init

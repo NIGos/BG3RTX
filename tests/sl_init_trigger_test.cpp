@@ -22,6 +22,17 @@ int main(){
  CHECK(!init_now(1,true,Trigger::DeviceQueue));
  CHECK(!init_now(1,true,Trigger::GameNgxInit));
  CHECK(init_now(1,true,Trigger::Swapchain));
+ // NGX: Streamline owns it only where its DLSS-G plugin really initialised it.
+ CHECK(ngx_owner(true,DlssgSupport::Ok,true)==NgxOwner::Streamline);
+ CHECK(ngx_owner(true,DlssgSupport::HwsDisabled,true)==NgxOwner::Streamline);
+ CHECK(ngx_owner(true,DlssgSupport::HwsDisabled,false)==NgxOwner::Game);   // old driver hidden behind HWS off
+ CHECK(ngx_owner(true,DlssgSupport::No,true)==NgxOwner::Game);             // RTX 20/30: loaded, unsupported
+ CHECK(ngx_owner(true,DlssgSupport::No,false)==NgxOwner::Game);
+ CHECK(ngx_owner(false,DlssgSupport::Ok,true)==NgxOwner::Game);
+ CHECK(!forward_game_init(NgxOwner::Streamline,true));
+ CHECK(forward_game_init(NgxOwner::Game,true));
+ CHECK(!forward_game_init(NgxOwner::Undecided,true));    // sl_init_at=1: Streamline follows at the swapchain
+ CHECK(forward_game_init(NgxOwner::Undecided,false));    // a device Streamline never took
  std::printf("sl_init_trigger_test: %u checks passed\n",checks);
  return 0;
 }
