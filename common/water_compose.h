@@ -139,6 +139,16 @@ inline int record_mb(int mb, uint32_t record_bytes) {
   return record_bytes >= kRecordBytesLs ? int((int64_t(mb) * record_bytes + kRecordBytes - 1) / kRecordBytes) : mb;
 }
 
+// Whether every pixel of a w x h render has a record. Pixels past the capacity store into the sink, so a larger render
+// would be composed down to a horizontal seam only (4K native with the default 160 MB: 63% of the image).
+inline bool covers(uint32_t capacity, uint32_t w, uint32_t h) { return uint64_t(w) * h <= capacity; }
+// The smallest rt_water_compose_mb whose buffer covers w x h with `stride`-byte records of a `record_bytes` form.
+inline int key_mb_for(uint32_t w, uint32_t h, uint32_t stride) {
+  int mb = 1;
+  while (mb < 2048 && !covers(capacity_of_mb(record_mb(mb, stride), stride), w, h)) ++mb;
+  return mb;
+}
+
 // M5.4c: whether the records carry the game-shadow words (a sun form only), and the record stride.
 inline bool gsh_of(const ComposeBuffer& b) { return (b.flags & kBufGsh) != 0 && record_bytes_of(b) >= kRecordBytesSun; }
 inline uint32_t stride_of(const ComposeBuffer& b) { return record_bytes_of(b) + (gsh_of(b) ? kGshBytes : 0u); }

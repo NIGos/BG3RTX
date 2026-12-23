@@ -277,5 +277,41 @@ int main() {
     CHECK(pool_trim_move_plan(g, {}, 988 * MB, out, mv) == pool_trim_target(988 * MB, g.tail(), g.cap) && mv.empty());
     CHECK(pool_trim_move_plan(g, {{700 * MB, 16 * MB}}, 0, out, mv) == 0);    // no target
   }
+  {   // a pool growth or trim in a dropped command buffer: the whole content is made again
+    std::map<uint64_t, int> states;
+    std::vector<uint64_t> released;
+    auto state = [&](uint64_t r) { auto it = states.find(r); return it == states.end() ? -1 : it->second; };
+    auto release = [&](uint64_t r) { released.push_back(r); };
+    PoolReplacements p;
+    CHECK(!p.poll(state, release));
+    CHECK(p.note(5) && !p.note(5) && p.note(6));   // two copies in one build: one record, one pin
+    states = {{5, 0}, {6, 0}};
+    CHECK(!p.poll(state, release) && p.records.size() == 2 && released.empty());   // recorded, not submitted
+    states[5] = 1;
+    CHECK(!p.poll(state, release) && p.records == std::vector<uint64_t>{6} && released == std::vector<uint64_t>{5});
+    states[6] = 2;
+    CHECK(p.note(7)); states[7] = 0;   // a later growth copied the lost pool: forgotten with it
+    CHECK(p.poll(state, release) && p.records.empty() && released == (std::vector<uint64_t>{5, 6, 7}));
+    CHECK(!p.poll(state, release));
+    p.note(9);   // a record the registry does not know is never trusted
+    CHECK(p.poll(state, release));
+  }
+  {   // one failed allocation is not the end of the session
+    FailureRetry f;
+    CHECK(!f.retry(1000));
+    CHECK(f.fail(100) == 600 && f.failed);
+    CHECK(!f.retry(699) && f.retry(700) && !f.failed && !f.retry(701));
+    CHECK(f.fail(710) == 1200 && f.fail(2000) == 2400 && f.fail(5000) == 4800 && f.fail(10000) == 4800);
+    CHECK(f.retry(14800));
+    f.ok();
+    CHECK(f.fail(20000) == 600);
+  }
+  {   // compaction: a refused destination is tried again, nothing to gain settles it
+    CHECK(compact_step(0, 1000, 10, 0) == CompactStep::Wait);
+    CHECK(compact_step(500, 1000, 10, 0) == CompactStep::Copy);
+    CHECK(compact_step(500, 1000, 10, 10 + kCompactRetry) == CompactStep::Wait);
+    CHECK(compact_step(500, 1000, 10 + kCompactRetry, 10 + kCompactRetry) == CompactStep::Copy);
+    CHECK(compact_step(1000, 1000, 10, 0) == CompactStep::Settled);
+  }
   std::printf("VRAM compact: %u checks passed\n", checks);
 }

@@ -3,6 +3,10 @@
 #include <unordered_map>
 #include <array>
 namespace bg3::omm {
+// The GPU content epochs (two dispatches and barriers around every tracked image write) prove that a mask did not change
+// under a static mesh's baked micro-map. rt_omm_dyn replaces that path: its micro-maps are checked against the frame's own
+// geometry and its scenes carry a proof that never reads an epoch ('OMM3', shaders/rt/omm_scene_guard.hlsli).
+constexpr bool static_path(bool rt_omm,bool rt_omm_dyn){return rt_omm && !rt_omm_dyn;}
 struct ContentRegistry {
   struct Entry {uint64_t imageId{};uint32_t slot{};bool boundSafe{};uint32_t mipLevels{1},format{},requiredSamplingCertificate{1};};
   struct View {uint64_t image{},imageId{},viewId{};uint32_t baseMip{},levelCount{},format{};std::array<uint32_t,4> components{};};

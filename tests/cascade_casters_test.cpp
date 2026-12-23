@@ -260,6 +260,11 @@ int main(int argc, char** argv) {
   for (int k = 0; k < 3; ++k)
     if (std::fabs((P[k] - prev[k]) + t[k] - (P[k] - cur[k])) > 1e-5f) return fail(40, "rebase translation");
 
+  // ---- a BLAS recorded into a dropped (or not yet submitted) command buffer is never a refit source ----
+  if (!blas_reusable(true, 1)) return fail(45, "a submitted build is reusable");
+  if (blas_reusable(true, 0) || blas_reusable(true, 2) || blas_reusable(true, -1)) return fail(46, "unsubmitted build reused");
+  if (blas_reusable(false, 1)) return fail(47, "no BLAS");
+
   // ---- fragment discard scan ----
   // Minimal modules: header, OpEntryPoint <model> %1 "m", then the opcode under test.
   auto module = [](uint32_t model, uint32_t op) {

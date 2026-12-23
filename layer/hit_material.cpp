@@ -685,8 +685,16 @@ void device_created(DeviceData* device){std::lock_guard lock(mutex);if(dd)return
  wind_rgb_on=instanced_on && cfg_int("rt_hit_material_wind_rgb",0)!=0;
  capability(static_cast<uint32_t*>(persist(wind_rgb_capability_key,sizeof(uint32_t))),wind_rgb_on);
  capability(static_cast<uint32_t*>(persist(instanced_capability_key,sizeof(uint32_t))),instanced_on);}
+// rt_scene_handout=2 (increment 4b, docs/SCENE_HANDOUT_DESIGN.md): the per-slot query set a handout binds before the
+// scene is built. Allocated once per slot (update-after-bind pool, alpha_clone_hit_set), rewritten only by that slot's
+// commit-time query (the slot is retired then) or by the submit settle's fallback copy. Freed with the device.
+VkDescriptorPool ho_pool[kSceneSlots]{};VkDescriptorSet ho_set[kSceneSlots]{};
+VkBuffer ho_camera[kSceneSlots]{};VkDeviceSize ho_camera_offset[kSceneSlots]{};bool ho_query[kSceneSlots]{};
+std::mutex ho_mutex;   // leaf: the lighting thread never takes `mutex` for a handout
 void device_destroyed(DeviceData* device){std::lock_guard lock(mutex);std::lock_guard pl(pending_mutex);if(dd!=device)return;capability(static_cast<uint32_t*>(persist(instanced_capability_key,sizeof(uint32_t))),false);capability(static_cast<uint32_t*>(persist(wind_rgb_capability_key,sizeof(uint32_t))),false);if(on)dd->vk.DeviceWaitIdle(dd->device);
  for(auto& [id,q]:queries)destroy_query(*q);queries.clear();
+ {std::lock_guard h(ho_mutex);for(uint32_t i=0;i<kSceneSlots;++i){if(ho_pool[i])dd->vk.DestroyDescriptorPool(dd->device,ho_pool[i],nullptr);
+  ho_pool[i]={};ho_set[i]={};ho_camera[i]={};ho_camera_offset[i]=0;ho_query[i]=false;}}
  for(auto& [id,p]:packets)destroy_packet(*p);packets.clear();
  for(auto& s:slots){destroy(s.data);s={};}
  for(auto pipeline:{gather_pipeline,join_pipeline,tileset_gather_pipeline,basis_pipeline,remap_pipeline})if(pipeline)dd->vk.DestroyPipeline(dd->device,pipeline,nullptr);
@@ -1166,12 +1174,6 @@ void pool_jobs_record(VkCommandBuffer cmd,CmdState* state){
 bool slot_reusable(uint32_t index,uint64_t gpuDone){if(!on || index>=kSceneSlots)return true;std::lock_guard lock(mutex);
  for(auto id:slots[index].owners){auto i=owners.find(id);if(i==owners.end() || !i->second.retired(current_recording(i->second.command),gpuDone))return false;}return true;
 }
-// rt_scene_handout=2 (increment 4b, docs/SCENE_HANDOUT_DESIGN.md): the per-slot query set a handout binds before the
-// scene is built. Allocated once per slot (update-after-bind pool, alpha_clone_hit_set), rewritten only by that slot's
-// commit-time query (the slot is retired then) or by the submit settle's fallback copy.
-VkDescriptorPool ho_pool[kSceneSlots]{};VkDescriptorSet ho_set[kSceneSlots]{};
-VkBuffer ho_camera[kSceneSlots]{};VkDeviceSize ho_camera_offset[kSceneSlots]{};bool ho_query[kSceneSlots]{};
-std::mutex ho_mutex;   // leaf: the lighting thread never takes `mutex` for a handout
 VkDescriptorSet handout_set(uint32_t index){
  if(!on || index>=kSceneSlots)return {};
  std::lock_guard l(ho_mutex);

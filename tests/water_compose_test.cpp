@@ -292,6 +292,17 @@ int main(int argc, char** argv) {
   CHECK(record_mb(160, kRecordBytesLs) == 480 && record_mb(160, kRecordBytesSun) == 160 && record_mb(160, kRecordBytes) == 160);
   const uint32_t cap_ls = capacity_of_mb(record_mb(160, kRecordBytesLs), kRecordBytesLs);
   CHECK(cap_ls >= cap - 2 && cap_ls >= 2560u * 1440u && buffer_bytes(cap_ls, kRecordBytesLs) <= (480ull << 20));
+  // A render larger than the buffer is refused, never composed down to a seam: 4K native at the default 160 MB.
+  {
+    const uint32_t full = kRecordBytesRefr + kGshBytes, c = capacity_of_mb(record_mb(160, full), full);
+    CHECK(covers(c, 2560, 1440) && covers(c, 3440, 1440) && !covers(c, 3840, 2160) && !covers(c, 3840, 1600));
+    CHECK(covers(10, 5, 2) && !covers(10, 11, 1) && !covers(UINT32_MAX, 65536, 65536));
+    const int mb = key_mb_for(3840, 2160, full);
+    CHECK(mb > 160 && mb <= 256);
+    CHECK(covers(capacity_of_mb(record_mb(mb, full), full), 3840, 2160));
+    CHECK(!covers(capacity_of_mb(record_mb(mb - 1, full), full), 3840, 2160));
+    std::printf("4K water records: rt_water_compose_mb=%d, %d MB\n", mb, record_mb(mb, full));
+  }
   // M5.4c: the game-shadow words after each sun form (8 B); the stride is published with the flag, an older
   // layer's 0 flags (or a non-sun form) means none.
   {

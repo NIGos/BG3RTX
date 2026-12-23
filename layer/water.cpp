@@ -980,6 +980,25 @@ void water_forget_cmd(VkCommandBuffer cmd) {
   g_pending.erase(cmd);
 }
 
+// g_mu held. Size the soup to the demand: three frames of it (rt_water_xfb_max_mb at most). Runs at every submit with water
+// passes, builds or not: one draw larger than a third of the soup leaves no draw to build from.
+static void grow_soup() {
+  const VkDeviceSize max_soup = VkDeviceSize((std::max)(cfg_int("rt_water_xfb_max_mb", 256), 8)) << 20;
+  if (g_demand * 3 > g_soup.size && g_soup.size < max_soup) {
+    VkDeviceSize want = g_soup.size;
+    while (want < g_demand * 4 && want < max_soup) want *= 2;
+    Buf nb;
+    if (make_buf(nb, want, soup_usage(), false)) {
+      log("[water] soup grown to %llu MB (demand %.1f MB per frame)", (unsigned long long)(want >> 20),
+          double(g_demand) / 1048576.0);
+      g_retired.push_back({g_soup, kOwn + 5});   // still in recorded passes, pending builds and this submit's build
+      g_soup = nb;
+      g_soup_head = 0;
+    }
+  }
+  g_demand = 0;
+}
+
 void water_after_submit(DeviceData* dd, VkQueue queue, const std::vector<VkCommandBuffer>& cmds) {
   if (dd != g_dd || !g_ready) return;
   std::lock_guard<std::mutex> lock(g_mu);
@@ -1009,7 +1028,9 @@ void water_after_submit(DeviceData* dd, VkQueue queue, const std::vector<VkComma
       if (draws.size() < kMaxDraws && soup_alive(d.soup)) draws.push_back(&d);
       else ++g_win.c.skip_full;
   g_soup_since = 0;
-  if (draws.empty() || !water_wanted()) return;
+  if (!water_wanted()) return;
+  grow_soup();   // before the empty-draws return: a demand no draw of which fitted must grow the soup too
+  if (draws.empty()) return;
   const uint32_t i = g_next % kOwn;
   Slot& s = g_slot[i];
   const VkResult ready = s.used ? dd->vk.WaitForFences(dd->device, 1, &s.fence, VK_TRUE, 0) : VK_SUCCESS;
@@ -1055,21 +1076,6 @@ void water_after_submit(DeviceData* dd, VkQueue queue, const std::vector<VkComma
       ++k;
     }
   }
-  // Size the soup to the demand: three frames of it (rt_water_xfb_max_mb at most).
-  const VkDeviceSize max_soup = VkDeviceSize((std::max)(cfg_int("rt_water_xfb_max_mb", 256), 8)) << 20;
-  if (g_demand * 3 > g_soup.size && g_soup.size < max_soup) {
-    VkDeviceSize want = g_soup.size;
-    while (want < g_demand * 4 && want < max_soup) want *= 2;
-    Buf nb;
-    if (make_buf(nb, want, soup_usage(), false)) {
-      log("[water] soup grown to %llu MB (demand %.1f MB per frame)", (unsigned long long)(want >> 20),
-          double(g_demand) / 1048576.0);
-      g_retired.push_back({g_soup, kOwn + 4});   // still in recorded passes and pending builds
-      g_soup = nb;
-      g_soup_head = 0;
-    }
-  }
-  g_demand = 0;
   const VkResult end_result = dd->vk.EndCommandBuffer(s.cb);
   fault_on_result(dd, end_result, "water build end recording");
   if (end_result != VK_SUCCESS) return;

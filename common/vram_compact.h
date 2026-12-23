@@ -25,6 +25,57 @@ struct RecordPins {
   bool contains(uint64_t rec) const { return counts.count(rec) != 0; }
   void clear() { counts.clear(); }
 };
+// Commands that replaced the mesh pool in place (a growth or a trim: the new buffer is current as soon as the copy is
+// recorded). If the game drops such a command buffer, the copy never runs and the current pool never gets the old
+// bytes: everything in it must be made again. One entry per record, however many copies it holds; the caller pins the
+// records so the registry cannot forget a drop. poll() forgets the submitted ones and returns true when one was dropped
+// (then every record is forgotten: the caller remakes the whole content). `state`: -1 unknown, 0 pending, 1 submitted,
+// 2 dropped. An unknown record is a drop: never trusted.
+struct PoolReplacements {
+  std::vector<uint64_t> records;
+  bool note(uint64_t rec) {   // false: already noted
+    for (uint64_t r : records) if (r == rec) return false;
+    records.push_back(rec);
+    return true;
+  }
+  template<class State, class Release> bool poll(State state, Release release) {
+    bool lost = false;
+    for (uint64_t r : records) { const int s = state(r); lost = lost || (s != 0 && s != 1); }
+    size_t w = 0;
+    for (uint64_t r : records) {
+      if (lost || state(r) == 1) release(r);
+      else records[w++] = r;
+    }
+    records.resize(w);
+    return lost;
+  }
+};
+// An acceleration structure allocation failed: the module stops for `kDelay` frames, then tries again; every failure in a
+// row doubles the delay (at most 8 times). It used to stay off for the session after one failure.
+struct FailureRetry {
+  static constexpr uint64_t kDelay = 600;
+  bool failed = false;
+  uint32_t count = 0;
+  uint64_t until = 0;
+  uint64_t fail(uint64_t now) {   // the frames until the next try
+    const uint64_t delay = kDelay << (std::min)(count, 3u);
+    failed = true; ++count; until = now + delay;
+    return delay;
+  }
+  bool retry(uint64_t now) {   // true once, when the module may try again
+    if (!failed || now < until) return false;
+    failed = false;
+    return true;
+  }
+  void ok() { count = 0; }   // a build succeeded
+};
+// The next step of a cached mesh's compaction. A refused destination is tried again after kCompactRetry frames.
+constexpr uint64_t kCompactRetry = 240;
+enum class CompactStep { Wait, Settled, Copy };
+inline CompactStep compact_step(uint64_t compact_size, uint64_t size, uint64_t now, uint64_t retry_at) {
+  if (!compact_size || now < retry_at) return CompactStep::Wait;
+  return compact_size >= size ? CompactStep::Settled : CompactStep::Copy;   // nothing to gain: keep the original
+}
 // The build-record registry (bvhsplit g_rec_state): past `limit` entries, records more than `keep` ids old are
 // forgotten (an unknown record is never trusted), except pinned ones: pending compaction copies, and the
 // scene slots' material records (rtscene slot_retired reads them until the slot is built again). User log

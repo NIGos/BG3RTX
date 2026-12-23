@@ -276,6 +276,11 @@ inline void rebase(const float captured_cam[3], const float current_cam[3], floa
   for (int k = 0; k < 3; ++k) t[k] = captured_cam[k] - current_cam[k];
 }
 
+// Whether the caster BLAS on hand may be refitted (UPDATE) or traced again (rt_cascade_keep_refused): it exists and the
+// command buffer that built or last refitted it was submitted. A recording the game dropped never built it, and one not
+// submitted yet may still be dropped. `rec_state`: bvh_rec_state (0 pending, 1 submitted, 2 dropped, -1 unknown).
+inline bool blas_reusable(bool exists, int rec_state) { return exists && rec_state == 1; }
+
 // A fragment shader that can discard (OpKill, OpTerminateInvocation, OpDemoteToHelperInvocation):
 // in a cascade pass it alpha-tests, and the soup would make its cutouts solid.
 inline bool spirv_fragment_discards(const uint32_t* code, size_t words) {
