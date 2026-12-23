@@ -74,6 +74,18 @@ int main(int argc, char** argv) {
     CHECK(looks == int(kNeverFullChecks) && never == 1 && far.state == RetryState::NeverFull);
     CHECK(should_look(far, 8, now) && far.state == RetryState::Waiting);   // its image changed: a fresh chance
   }
+  // A capture whose write failed is taken again, not every frame and not for ever.
+  {
+    Retry r;
+    CHECK(should_look(r, 10, 0));
+    looked(r, true, true, 0, {2048, 2048, 12, 0});
+    capture_failed(r, 5);
+    CHECK(r.state == RetryState::Waiting && r.captured.width == 0 && !should_look(r, 10, 6) && should_look(r, 10, 5 + kRetryFrames));
+    looked(r, true, true, 5 + kRetryFrames, {2048, 2048, 12, 0});
+    CHECK(r.state == RetryState::Captured && !should_look(r, 10, 100000));
+    for (uint32_t i = 0; i < kNeverFullChecks; ++i) capture_failed(r, 1000 + i);
+    CHECK(r.state == RetryState::NeverFull);
+  }
   // Stretch.
   const float a[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0}, b[9] = {0, 0, 0, 2, 0, 0, 0, 1, 0};
   Stretch s0 = stretch(a, a, 3), s1 = stretch(a, b, 3);

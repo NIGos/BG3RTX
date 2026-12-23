@@ -36,6 +36,7 @@ struct Staging { VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE;
 struct Job {
   Staging buf;
   uint64_t frame = 0, rec = 0, material = 0;
+  uint64_t key = 0;   // try_key: forgotten when the capture fails
   uint32_t count = 0, index_bytes = 0, stride = 0, vk_format = 0;
   hc::MaskInfo mask;
   VkDeviceSize idx_off = 0, soup_off = 0, mask_off = 0, mask_bytes = 0;
@@ -60,7 +61,8 @@ std::mutex g_mu;
 std::condition_variable g_cv;
 std::deque<Job> g_queue;              // GPU-done readbacks for the worker
 std::vector<Staging> g_free;          // read by the worker: the main thread frees them
-std::thread g_worker;
+std::vector<std::pair<uint32_t, uint64_t>> g_failed;   // (index count, try key) of failed writes: poll() looks again
+std::thread& g_worker = *new std::thread;   // never destroyed: a joinable std::thread's static destructor ends the process with an abort
 bool g_stop = false;
 std::atomic<bool> g_disk_full{false};
 std::atomic<uint32_t> g_busy{0};      // jobs queued or being processed by the worker
@@ -259,6 +261,8 @@ void process(Job& j) {
       } else {
         DeleteFileA(tmp.c_str());
         skip = "write failed";
+        std::lock_guard lock(g_mu);
+        g_failed.push_back({j.count, j.key});
       }
     }
   }
@@ -309,8 +313,19 @@ void no_mask(uint32_t count) {
   if (g_no_mask_counts.size() < kTriedMax && g_no_mask_counts.insert(count).second) ++g_win.no_mask;
 }
 
+// The job's style was marked captured when it was staged: look at it again later.
+static void retry(uint32_t count, uint64_t key, uint64_t now) {
+  g_tried.erase(key);
+  hc::capture_failed(g_retry[count], now);
+}
+
 void poll(DeviceData* dd, uint64_t now) {
   if (!dd) return;
+  {
+    std::vector<std::pair<uint32_t, uint64_t>> failed;
+    { std::lock_guard lock(g_mu); failed.swap(g_failed); }
+    for (const auto& [count, key] : failed) retry(count, key, now);
+  }
   {
     std::vector<Staging> done;
     { std::lock_guard lock(g_mu); done.swap(g_free); }
@@ -323,12 +338,12 @@ void poll(DeviceData* dd, uint64_t now) {
       // Staged but never recorded (the build failed after the decision): nothing was copied.
       if (g_staged == int(i) && g_staged_frame == now) continue;
       if (g_staged == int(i)) g_staged = -1;
-      free_staging(dd, j.buf); j = Job{}; ++g_win.dropped;
+      retry(j.count, j.key, now); free_staging(dd, j.buf); j = Job{}; ++g_win.dropped;
       continue;
     }
     const auto state = hair_primary::readback_state(j.frame, life_gpu_done(), bvh_rec_submitted(j.rec));
     if (state == hair_primary::ReadbackState::Wait) continue;
-    if (state == hair_primary::ReadbackState::Drop) { free_staging(dd, j.buf); j = Job{}; ++g_win.dropped; continue; }
+    if (state == hair_primary::ReadbackState::Drop) { retry(j.count, j.key, now); free_staging(dd, j.buf); j = Job{}; ++g_win.dropped; continue; }
     start_worker();
     ++g_busy;
     {
@@ -422,6 +437,7 @@ bool want(DeviceData* dd, const Draw& d, uint64_t now) {
   tried(key);
   hc::looked(r, true, true, now, m);
   j.used = true;
+  j.key = key;
   j.frame = now;
   j.count = d.count; j.index_bytes = d.index_bytes; j.stride = d.stride; j.vk_format = uint32_t(ci.format);
   j.mask = m; j.material = d.material;
@@ -491,7 +507,7 @@ void device_destroyed(DeviceData* dd) {
   if (g_worker.joinable()) g_worker.join();   // finishes the queued captures first
   if (!dd) return;
   std::vector<Staging> done;
-  { std::lock_guard lock(g_mu); done.swap(g_free); g_stop = false; }
+  { std::lock_guard lock(g_mu); done.swap(g_free); g_failed.clear(); g_stop = false; }
   for (Staging& s : done) free_staging(dd, s);
   for (Job& j : g_jobs) { free_staging(dd, j.buf); j = Job{}; }
   g_staged = -1;
