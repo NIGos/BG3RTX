@@ -4,6 +4,7 @@
 using namespace bg3::omm;
 static unsigned checks;
 static void check(bool x){++checks;if(!x){std::fprintf(stderr,"check %u failed\n",checks);std::exit(1);}}
+static_assert(static_path(true,false) && !static_path(true,true) && !static_path(false,false) && !static_path(false,true));
 int main(){
   ContentRegistry r(3);check(!r.create(0,true));check(!r.create(1,false));
   check(r.create(1,true));auto a=*r.lookup(1);check(a.imageId==1 && a.slot==0 && !a.boundSafe);

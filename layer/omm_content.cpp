@@ -159,7 +159,12 @@ bool content_source_view(VkImageView view,ContentSource& out){
 }
 bool content_before_image_write(VkCommandBuffer cmd,VkImage image,bool unsupported){
   if(!active.load() || device_of(cmd)!=owner)return false;
-  if(!cfg_hot(CfgHot::rt_omm)){if(!untracked.exchange(true))log("[omm content] rt_omm=0 at runtime: image writes untracked, content proof declines until restart");return false;}
+  if(untracked.load(std::memory_order_relaxed))return false; // sources decline until restart: nothing can read an epoch
+  const bool on=cfg_hot(CfgHot::rt_omm)!=0;
+  if(!static_path(on,cfg_int("rt_omm_dyn",0)!=0)){
+    if(!untracked.exchange(true))log("[omm content] %s: image writes untracked, content proof declines until restart",on?"rt_omm_dyn=1 (no reader of the epochs)":"rt_omm=0 at runtime");
+    return false;
+  }
   std::lock_guard lock(contentMutex);const auto* e=registry.lookup(key(image));if(!e || !e->boundSafe)return false;
   uint32_t family{};CmdState* state=cmd_state(cmd);
   const bool tracked=mark_content_dispatch(cmd);
