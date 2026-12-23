@@ -250,7 +250,7 @@ Ticket record(VkCommandBuffer cmd,const Input& input) {
   after.dstStageMask=VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;after.dstAccessMask=VK_ACCESS_2_MICROMAP_READ_BIT_EXT;
   dep.pMemoryBarriers=&after;device->vk.CmdPipelineBarrier2(cmd,&dep);
   resources.emplace(ticket,std::move(resource));
-  log("[omm] recorded EXT build ticket=%llu triangles=%u storage=%llu scratch=%llu",ticket,plan.triangles,size.micromapSize,scratchBytes);
+  log_stats("[omm] recorded EXT build ticket=%llu triangles=%u storage=%llu scratch=%llu",ticket,plan.triangles,size.micromapSize,scratchBytes);
   return ticket;
 }
 bool attachment(Ticket t,uint32_t primitiveCount,VkAccelerationStructureTrianglesOpacityMicromapEXT& out) {

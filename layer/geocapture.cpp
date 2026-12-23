@@ -2236,7 +2236,7 @@ void geo_pass_ending(VkCommandBuffer cmd, CmdState* s) {
 // everything that did not make it into the RT soup as it should.
 void rt_capture_stats(const Capture& c) {
   if (c.discard_filter && c.record_frame % uint64_t(stats_period(unsigned((std::max)(cfg_int("rt_timing_frames", 300), 30)))) == 0)
-    log("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
+    log_stats("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
         (unsigned long long)c.record_frame, (unsigned long long)c.discard_skipped);
   g_alpha_demand_prev = c.alpha_demand;
   // In the opt-in material/Hair streams, capacity-forced alpha fallbacks must not
