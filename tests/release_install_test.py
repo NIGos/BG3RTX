@@ -1,4 +1,5 @@
 """Exercise only disposable package/game folders. No binaries are executed."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -160,8 +161,29 @@ class ReleaseInstallTest(unittest.TestCase):
             path = self.install / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'runtime')
-        self.run_script('uninstall.ps1', *self.uninstall_args())
+        # What the launcher writes: its window state, its copy of the player's DLSS 5 file, its browser data.
+        (self.install / 'bg3rtx_ui.ini').write_bytes(b'state')
+        staged = self.install / 'bin/sl/nvngx_dlssnr.dll'
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(b'staged')
+        (self.install / 'bg3rtx.dlss5-runtime.log').write_text(
+            'DLSS5 staged byte-identical source=C:/x destination=y sha256=' + hashlib.sha256(b'staged').hexdigest() + '\n')
+        browser = self.root / 'local/BG3RTX/WebView2/EBWebView/x.bin'
+        browser.parent.mkdir(parents=True)
+        browser.write_bytes(b'x')
+        self.run_script('uninstall.ps1', '-InstallDir', self.install, '-NoShortcut')
         self.assertFalse(self.install.exists())
+        self.assertFalse((self.root / 'local/BG3RTX').exists())
+
+    def test_uninstall_keeps_a_dlss5_file_it_did_not_copy(self):
+        self.run_script('install.ps1', *self.install_args())
+        own = self.install / 'bin/sl/nvngx_dlssnr.dll'
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_bytes(b'put here by hand')
+        (self.install / 'bg3rtx.dlss5-runtime.log').write_text(
+            'DLSS5 staged byte-identical source=C:/x destination=y sha256=' + '0' * 64 + '\n')
+        self.run_script('uninstall.ps1', *self.uninstall_args())
+        self.assertEqual(self.snapshot(self.install), {'bin\\sl\\nvngx_dlssnr.dll': b'put here by hand'})
 
     def test_invalid_packages_do_not_modify_destination(self):
         for entry in ('../escaped.txt', 'C:\\escaped.txt', 'bin/file:stream',
