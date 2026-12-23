@@ -43,7 +43,9 @@ def _guard_output(out: str, data_dir: str) -> None:
         raise SystemExit("refusing to write inside the game folder")
 
 
-def _validate_presets(worlds, triggers, probes, preset_index, log=print):
+def _check_references(worlds, triggers, probes, preset_index, parse_failures=0, log=print) -> dict:
+    """Counts the references the game's own data leaves dangling (they become NONE or are left out, as the runtime
+    expects). Raises only when a preset is missing and a preset bank failed to parse: then the gap is ours."""
     required = set()
     for world in worlds:
         required.update(r for r in (world.lighting, world.atmosphere) if r)
@@ -56,13 +58,17 @@ def _validate_presets(worlds, triggers, probes, preset_index, log=print):
             required.add(probe.trigger_lighting)
     missing = sorted(required - preset_index.keys())
     trigger_keys = {(t.level, t.map_key) for t in triggers}
-    unresolved_links = [(t.level, key) for t in triggers if t.kind not in ("lighting", "atmosphere") for key in t.links if (t.level, key) not in trigger_keys]
-    if unresolved_links:
-        log(f"unresolved trigger links ({len(unresolved_links)}): {unresolved_links}")
-        raise ValueError(f"unresolved trigger links: {unresolved_links}")
-    if missing:
-        log(f"unresolved required lighting/atmosphere presets ({len(missing)}): {', '.join(missing)}")
-        raise ValueError("missing required presets: " + ", ".join(missing))
+    links = [t.kind for t in triggers if t.kind not in ("lighting", "atmosphere")
+             for key in t.links if (t.level, key) not in trigger_keys]
+    if missing and parse_failures:
+        raise ValueError(f"{len(missing)} missing required presets with {parse_failures} unreadable preset banks: "
+                         + ", ".join(missing))
+    stats = {"unresolved_trigger_links": len(links),
+             "unresolved_trigger_links_by_kind": {k: links.count(k) for k in sorted(set(links))},
+             "missing_presets": len(missing), "missing_preset_ids": missing}
+    log(f"references: {len(links)} unresolved trigger links {stats['unresolved_trigger_links_by_kind']}, "
+        f"{len(missing)} lighting/atmosphere presets not in the game data")
+    return stats
 
 
 def build(game: str, out: str, jobs: int = 0, want_json: bool = False, include_honour: bool = False,
@@ -99,7 +105,7 @@ def build(game: str, out: str, jobs: int = 0, want_json: bool = False, include_h
     A = w.strings.add  # always kept (identifiers the runtime looks up)
     preset_index = {p.id: i for i, p in enumerate(presets)}
 
-    _validate_presets(worlds, trigs, probes, preset_index, log)
+    rstats = _check_references(worlds, trigs, probes, preset_index, prstats.get("parse_failures", 0), log)
 
     # ---- levels, instances, aliases ----
     by_level = {}
@@ -221,7 +227,7 @@ def build(game: str, out: str, jobs: int = 0, want_json: bool = False, include_h
                    "material_variants": len(mats.variants), "material_shader_hashes": len(mats.shaders),
                    "engine_shader_hashes": len(mats.engine), "effect_lights": len(efx)},
         "stats": {"lights": lstats, "triggers": tstats, "probes": pstats, "presets": prstats,
-                  "materials": mats.stats, "effects": estats},
+                  "materials": mats.stats, "effects": estats, "references": rstats},
         "sections": sections,
     }
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
