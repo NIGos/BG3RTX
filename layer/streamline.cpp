@@ -1007,6 +1007,7 @@ struct CamRaw {
 CamRaw g_cam{};
 bool g_cam_valid = false;
 uint64_t g_cam_frame = 0;
+uint64_t g_reset_submit = UINT64_MAX;   // frame_index of the last submitted evaluate with the game's Reset=1
 uint32_t g_cam_log = 0;
 std::string g_cam_err;
 
@@ -2594,6 +2595,13 @@ void sl_note_submit(const std::vector<VkCommandBuffer>& cmds) {
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                           frame_index()};
     }
+    if (s->sl_game_reset) {
+      g_reset_submit = frame_index();
+      static uint32_t resets = 0;   // g_mu
+      if (++resets <= 16 || resets % 64 == 0)
+        log("[sl] game camera reset #%u at frame %llu (fg_game_reset=%d)", resets,
+            (unsigned long long)g_reset_submit, cfg_int("fg_game_reset", 0));
+    }
     if (s->sl_cam_valid) {
       memcpy(g_cam.cam, s->sl_cam[0], sizeof g_cam.cam);
       memcpy(g_cam.prev, s->sl_cam[1], sizeof g_cam.prev);
@@ -2810,7 +2818,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
     clamped_request=fg; clamped_maximum=g_max_generated;
   } else clamped_request=0;
 
-  bool ready = false;
+  bool ready = false, game_reset = false;
   Img input_snapshot[4]{};
   CamRaw camera_snapshot{};
   bool camera_snapshot_valid = false, use_camera_snapshot = false;
@@ -2848,6 +2856,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
       if (use_camera_snapshot) { camera_snapshot = g_cam; camera_snapshot_valid = g_cam_valid; }
       input_snapshot[2]=g_hudless; input_snapshot[3]=g_ui;
       destroy_snapshot=g_last_destroy_event;
+      game_reset=fg_reset_for_present(cfg_int("fg_game_reset",0)!=0,g_reset_submit,frame);
       // everything identified within the last couple of frames (menus have no velocity pass)
       ready = g_dlssg && g_depth.image && g_mvec.image && g_hudless.image && g_ui.image && frame <= g_mvec.seen + 3 &&
               frame <= g_ui.seen + 3;      if (ready) {
@@ -2920,6 +2929,7 @@ VkResult sl_present(DeviceData* dd, VkQueue queue, const VkPresentInfoKHR* info)
       sl::Result tr = g_sl.SetTagForFrame(*g_token, 0, tags.data(), uint32_t(tags.size()), nullptr);
       sl::Constants c{};
       fill_constants(c, g_mvec.w, g_mvec.h, use_camera_snapshot ? &camera_snapshot : nullptr, camera_snapshot_valid);
+      if (game_reset) c.reset = sl::Boolean::eTrue;
       sl::Result cr = g_sl.SetConstants(c, *g_token, 0);
       tag_result=tr; constants_result=cr; tagged=true;
       static uint32_t logged = 0;

@@ -1163,6 +1163,7 @@ inline constexpr KV kDefaults[] = {
     {"fg_tag_hudless", "1"},
     {"fg_tag_ui", "1"},
     {"fg_letterbox", "1"},
+    {"fg_game_reset", "0"},
     {"fg_ui_pq", "0"},
     {"rt_stats_period_frames", "0"},
     {"rt_stats_reset", "0"},

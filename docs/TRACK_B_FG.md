@@ -354,6 +354,7 @@ minutes, with more than 7 minutes of frame generation in the last one.
 | `reflex_without_fg` | 0 | experimental, restart: 1 loads Reflex and PCL without DLSS-G when `fg=0` (NGX untouched), and keeps Reflex where DLSS-G is not supported. The swapchain then goes through Streamline's proxies. Not qualified live |
 | `fg_stable_frames` | 30 | frames with valid inputs, and no tagged image destroyed, before DLSS-G switches on |
 | `fg_native_of` | 1 | 1 = native optical-flow queue, 0 = interop mode |
+| `fg_game_reset` | 0 | live: 1 sets `Constants::reset` on the present whose upscaler evaluate carried the game's NGX `Reset=1`. The log line `game camera reset #N` shows with either value when the game signals one |
 | `fg_only_interpolated` | 0 | present only generated frames (`eShowOnlyInterpolatedFrame`) |
 | `fg_menu_detect` | 1 | DLSS-G's full-screen menu detection (uses the UI tag) |
 | `fg_ui_recompose` | 0 | user interface recomposition (see [Known issues](#known-issues)) |

@@ -24,6 +24,12 @@ inline bool fg_copy_for_present(uint64_t submitted, uint64_t present) {
   return present != 0 && submitted == present - 1;
 }
 
+// The game's NGX Reset (camera cut) of the evaluate submitted for this present.
+// submitted: UINT64_MAX until the first Reset.
+inline bool fg_reset_for_present(bool enabled, uint64_t submitted, uint64_t present) {
+  return enabled && fg_copy_for_present(submitted, present);
+}
+
 inline bool fg_copy_precedes_present(uint64_t submitted, uint64_t present) {
   return present != 0 && submitted < present;
 }

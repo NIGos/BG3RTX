@@ -602,6 +602,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cmd, co
   s->sl_layouts.clear();
   s->sl_input_layouts.clear();
   s->sl_cam_valid = false;
+  s->sl_game_reset = false;
   s->sl_mvec_copy = {};
   s->sl_depth_copy = {};
   s->sl_hudless = {}; s->sl_ui = {};
@@ -1074,6 +1075,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cmd, uint32
       memcpy(s->sl_cam, sec->sl_cam, sizeof s->sl_cam);
       s->sl_cam_valid = true;
     }
+    s->sl_game_reset |= sec->sl_game_reset;
     if (sec->sl_hudless.image) s->sl_hudless = sec->sl_hudless;
     if (sec->sl_ui.image) s->sl_ui = sec->sl_ui;
     if (sec->sl_mvec_copy.image) {
