@@ -665,7 +665,7 @@ inline constexpr Knob kKnobs[] = {
    "Experimental: indirect light and reflections read the previous frame where each surface really was, so they should trail less while the camera or objects move. Unqualified.",
    Kind::Choice, Apply::Live, "live", true,
    {{"off", "Off", 0, {{"gi_mv_copy", "0"}}, {}, {}, false, false, false, Apply::Live},
-    {"on", "On", kCapDlss, {{"gi_mv_copy", "1"}}, {{"gi", 1}}, {}, false, false, false, Apply::Live}},
+    {"on", "On", kCapDlss, {{"gi_mv_copy", "1"}}, {{"gi", 2}}, {}, false, false, false, Apply::Live}},
    {}, {0, 0, 0, 0}, true, {}, true, "Advanced", {}, "h3-gi: the core copies the game's motion vectors at the end of the velocity pass, so the lighting has them although it is recorded earlier. Look at coloured bounce light and reflections while turning the camera. The image at rest is unchanged."},
 
   {"exp_rt_sun_overlap", "Sun shadows beside the GI trace",
