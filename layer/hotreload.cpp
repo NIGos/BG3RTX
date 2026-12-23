@@ -6,6 +6,7 @@
 #include "host.h"
 #include "assetdb.h"
 #include "rt_pipeline.h"
+#include "../common/core_reload.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -16,8 +17,8 @@ static std::shared_mutex g_core_mu;
 static HMODULE g_mod = nullptr;
 static const Bg3CoreApi* g_core = nullptr;
 static Bg3HostApi g_host{};
-static uint64_t g_loaded_mtime = 0, g_seen_mtime = 0;
-static ULONGLONG g_seen_tick = 0, g_last_check = 0;
+static core_reload::State g_reload;   // written by core_init and core_poll
+static ULONGLONG g_last_check = 0;
 static uint32_t g_generation = 0;
 static std::atomic<bool> g_faulted{false};
 
@@ -114,19 +115,21 @@ static bool seh_cmd_end(const Bg3CoreApi* c, VkCommandBuffer cmd) {
 
 static void unload_locked() {
   if (!g_core) return;
+  if (g_faulted) {
+    // The fault may have left a lock of the core held (__except runs no destructor): unload() could wait for it
+    // for ever, and its threads may still run. Keep the module and its objects until the game exits.
+    log("[hot] the faulted core stays in memory; its GPU objects are not freed until the game exits");
+    g_core = nullptr;
+    g_mod = nullptr;
+    return;
+  }
   if (!seh_unload(g_core)) log("[hot] core faulted inside unload(); its GPU objects may leak");
   g_core = nullptr;
   FreeLibrary(g_mod);
   g_mod = nullptr;
 }
 
-static bool load_locked() {
-  std::string src = core_path();
-  uint64_t mt = file_mtime(src);
-  if (!mt) {
-    log("[hot] %s not found; running without a core", src.c_str());
-    return false;
-  }
+static bool load_file(const std::string& src) {
   std::string dir = bin_dir() + "\\hot";
   make_dirs(dir);
   char name[64];
@@ -139,6 +142,7 @@ static bool load_locked() {
   HMODULE mod = LoadLibraryA(dst.c_str());
   if (!mod) {
     log("[hot] LoadLibrary(%s) failed (%lu)", dst.c_str(), GetLastError());
+    DeleteFileA(dst.c_str());
     return false;
   }
   auto entry = reinterpret_cast<PFN_bg3rtx_core_load>(GetProcAddress(mod, BG3RTX_CORE_ENTRY));
@@ -147,14 +151,22 @@ static bool load_locked() {
     log("[hot] core rejected: entry %s, abi %u (want %u)", entry ? "ok" : "missing", api ? api->abi_version : 0,
         BG3RTX_ABI_VERSION);
     FreeLibrary(mod);
+    DeleteFileA(dst.c_str());
     return false;
   }
   g_mod = mod;
   g_core = api;
-  g_loaded_mtime = mt;
   g_faulted = false;
   log("[hot] core generation %u loaded", g_generation);
   return true;
+}
+
+static void load_locked() {
+  const std::string src = core_path();
+  const uint64_t mt = file_mtime(src);
+  if (!mt) log("[hot] %s not found; running without a core", src.c_str());
+  else if (load_file(src)) g_reload.load_ok(mt);
+  else g_reload.load_failed(mt, GetTickCount64());
 }
 
 static void clean_hot_dir() {
@@ -241,27 +253,19 @@ void core_poll(VkQueue present_queue) {
   if (now - g_last_check < 250) return;
   g_last_check = now;
 
-  uint64_t mt = file_mtime(core_path());
-  bool want = cfg_int("core", 1) != 0;
-  bool changed = mt && mt != g_loaded_mtime;
-  if (mt != g_seen_mtime) {  // still being written: wait until it settles
-    g_seen_mtime = mt;
-    g_seen_tick = now;
-    return;
-  }
-  bool settled = now - g_seen_tick >= 400;
-  bool toggle = want != (g_core != nullptr) && !(want && g_faulted && !changed);
-  if (!toggle && !(changed && settled && want)) return;
+  const core_reload::Action action =
+      g_reload.poll(now, file_mtime(core_path()), cfg_int("core", 1) != 0, g_core != nullptr, g_faulted);
+  if (action == core_reload::Action::None) return;
 
   ULONGLONG t0 = GetTickCount64();
   DeviceData* dd = main_device();
   // Only this queue is ours to wait on here; deferred destruction covers command
-  // buffers the game recorded but has not submitted yet.
-  dd->vk.QueueWaitIdle(present_queue);
+  // buffers the game recorded but has not submitted yet. Without a core there is nothing to wait for.
+  if (g_core) dd->vk.QueueWaitIdle(present_queue);
   std::unique_lock<std::shared_mutex> lock(g_core_mu);
   unload_locked();
-  if (want) load_locked();
-  else g_loaded_mtime = 0;
+  if (action == core_reload::Action::Load) load_locked();
+  else g_reload.unloaded();
   log("[hot] reload took %llu ms", static_cast<unsigned long long>(GetTickCount64() - t0));
 }
 
