@@ -15,5 +15,5 @@
   - D2: `fg=0, reflex_without_fg=1`: `slReflexSetOptions(mode 1...): ok`, RR active, swapchain created, no validation errors;
     also a resolution change and alt-tab. Cost: frame time against key 0.
   - D4: a dialogue with shot changes: count `game camera reset` lines. None at the cuts means drop the key.
-- Tests: full suite 242: 237 passed, 3 skipped (local captures or logs missing), 2 failed: the teardown fixture lacked the new globals (fixed)
+- Tests: full suite 242: 237 passed, 3 skipped in part (captures, old logs or a local tool missing here), 2 failed: the teardown fixture lacked the new globals (fixed)
   and `hair_primary_gpu_test` timed out at 120 s with seven other suites running. Both pass in the rerun (hair 59 s).
