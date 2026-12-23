@@ -132,7 +132,7 @@
      "description": "Reduces the delay between your input and the image on screen.",
      "apply": "live", "apply_note": "", "advanced": true, "experimental": false, "developer": false,
      "category": "Performance", "summary": "Reduces the delay between your input and the image on screen.",
-     "details": "Frame Generation needs On or On + Boost.",
+     "details": "Works only while Frame Generation is on, and Frame Generation needs On or On + Boost.",
      "cost": {"status": "Unknown", "gpu": "Unknown", "vram": "Unknown", "provenance": "No qualified measurement available."},
      "required_on": {},
      "required_from_choice": {},

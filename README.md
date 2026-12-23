@@ -66,7 +66,7 @@ clear it by hand. Uninstalling never touches the game or your saves.
 | High | Adds foliage to the ray-traced scene, Full local light shadows, Standard reflections, Low-latency scene. |
 | Ultra | Two-ray indirect light, hidden roofs, interior light shadows, Rough reflections, water with refraction, Far (6 m) off-screen bounce light, hair shadows, depth of field and bloom smoothing. Rendered frame limit 58 fps. |
 
-All presets use Reflex On and, where the card supports it, Frame Generation 2x. Costs were measured on one RTX 5090
+Where the card supports it, all presets use Frame Generation 2x with Reflex On (Reflex works only with Frame Generation). Costs were measured on one RTX 5090
 and are not a frame-rate promise. There are no tested video memory recommendations for other cards: start with Low
 and raise settings step by step.
 

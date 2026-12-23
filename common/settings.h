@@ -234,7 +234,7 @@ inline constexpr Knob kKnobs[] = {
    {{"off", "Off", 0, {{"reflex", "0"}}, {}, {}, false, false, false, Apply::Live},
     {"on", "On", 0, {{"reflex", "1"}}, {}, {}, false, false, false, Apply::Live},
     {"boost", "On + Boost", 0, {{"reflex", "2"}}, {}, {}, false, false, false, Apply::Live}},
-   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Frame Generation needs On or On + Boost."},
+   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Works only while Frame Generation is on, and Frame Generation needs On or On + Boost."},
 
   // M5 water chain (docs/PLAN_M5_WATER.md "Promotion": m5_promotion passed at S8, Flymm and camp, 11-01): Advanced,
   // before the Experimental section; "+ Refraction" in Ultra, Off elsewhere. The compose levels patch the

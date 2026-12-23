@@ -16,6 +16,7 @@
   log names that file); `-KeepSettings` keeps the game folder too (P8). Player guide texts corrected (P13).
 - `--launch` shows a box only for errors and the folder warning (P9, P10). A dead WebView2 reloads once, then the basic
   window opens; two cards of one model need no choice (P14).
+- Reflex texts say it works only while Frame Generation is on.
 - Not done: remembering the choice between two different GPUs of equal rank (it no longer blocks Play). P7 needed no
   launcher change (wide command line already); the converter fix is on claude/h3-hair.
 - Not run: Setup itself, the launcher window, the game. The WebView2 failure path, the single-window path and the Setup
