@@ -20,3 +20,6 @@
 - Not done: scaled box lights (6 lights in WLD_Main_A; what the game does with them is unknown).
 - Live check (Ultra, any save with a load): the memory line says cached, the vote CPU times, and the level found
   after the load as before.
+- Tests: 242 CTests, 236 passed and 4 skipped (data not in a worktree) in the full run. The 2 others pass on their own
+  rerun: `host_atomics_lint_test` (new file added to its reviewed list) and `hair_primary_gpu_test` (timed out at 120 s
+  while other trees ran it too; 90 s on the rerun).
