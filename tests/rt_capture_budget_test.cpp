@@ -445,5 +445,13 @@ int main(){
   for(uint64_t i=0;i<2*CaptureHeadroom::kPeakWindow+2;++i)last=decay.capacity(60*mib,cap,cap,3,0,0,true,UINT64_MAX,true);
   check(last==80*mib && decay.rise==520*mib);
  }
+ { // the RT scene capture whose recording the game dropped inside its pass
+  AbandonedCapture a;int state=0;
+  a.started();state=1;check(!a.take(state==1));      // in its pass: busy, untouched
+  a.discard();check(a.take(state==1));state=0;       // dropped: the next pass starts over, once
+  a.started();state=1;check(!a.take(state==1));
+  a.discard();state=0;check(!a.take(state==1));      // not busy: nothing to recover
+  a.started();state=1;check(!a.take(state==1));      // and a stale mark never stops the new capture
+ }
  std::printf("RT capture budget: %u CPU checks; explicit MB limits unchanged; no GPU claim\n",checks);
 }

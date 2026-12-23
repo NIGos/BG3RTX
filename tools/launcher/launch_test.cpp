@@ -89,6 +89,9 @@ int main() {
     check(guard_game_upscaler(g).empty());                                         // switched off
     g.base=bg3::settings::parse_ini("rr=0\ngame_dlss_guard=1\n");
     check(guard_game_upscaler(g).empty());                                         // RR off: nothing to protect
+    g.base=bg3::settings::parse_ini("rr=1\n");g.have_gpu=true;g.caps=bg3::settings::kCapRayQuery;
+    check(guard_game_upscaler(g).empty()&&read_file(lsx,text)&&text==reset);          // a GPU without DLSS keeps FSR or XeSS
+    g.have_gpu=false;
     g.base=bg3::settings::parse_ini("rr=1\n");                                     // key absent: default on
     check(read_file(lsx,text)&&text==reset);
     check(guard_game_upscaler(g).find(L"set back to DLSS")!=std::wstring::npos);
@@ -98,6 +101,21 @@ int main() {
     DeleteFileW(lsx.c_str());DeleteFileW((lsx+L".bg3rtx-bak").c_str());
     RemoveDirectoryW(gdir.c_str());RemoveDirectoryW(larian.c_str());RemoveDirectoryW(local.c_str());
     SetEnvironmentVariableW(L"LOCALAPPDATA",had_local?old_local:nullptr);
+  }
+  {   // hunt3 P2: what the game's ANSI file functions can open. Escapes: Lukasz with a stroke, Ivan in Cyrillic, Jose accented.
+    const std::wstring polish=L"C:\\Users\\\x0141ukasz",cyrillic=L"C:\\Users\\\x0418\x0432\x0430\x043d",spanish=L"C:\\Users\\Jos\x00e9";
+    std::string out;
+    check(!ansi_exact(polish,1252)&&!ansi_exact(cyrillic,1252)&&ansi_exact(spanish,1252,&out)&&out=="C:\\Users\\Jos\xe9");
+    check(ansi_exact(polish,1250)&&ansi_exact(cyrillic,1251)&&!ansi_exact(spanish,1251));   // the same names are fine on their own Windows
+    check(ansi_exact(polish,CP_UTF8)&&ansi_exact(cyrillic,CP_UTF8)&&!ansi_exact(L"",1252));
+    check(install_path_problem("C:\\x","C:\\y").empty()&&install_path_problem("","C:\\y").find("C:\\Games\\BG3RTX")!=std::string::npos);
+    check(install_path_problem("C:\\x","").find("each game start takes longer")!=std::string::npos);
+    // The name handed to the shader precompile opens with fopen, which a UTF-8 name with an accent does not.
+    wchar_t tmp[MAX_PATH];GetTempPathW(MAX_PATH,tmp);const std::wstring folder=std::wstring(tmp)+L"bg3rtx_Jos\x00e9_"+std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(folder.c_str(),nullptr);std::wstring werr;check(write_file_atomic(folder+L"\\list.txt","a\n",&werr));
+    const std::string name=ansi_path(folder+L"\\list.txt");
+    if(!name.empty()){FILE* f=nullptr;check(fopen_s(&f,name.c_str(),"rb")==0&&f);if(f)fclose(f);}
+    DeleteFileW((folder+L"\\list.txt").c_str());RemoveDirectoryW(folder.c_str());
   }
   std::printf("launcher launch: %d checks, %d failures\n",checks,failed);
   return failed?1:0;

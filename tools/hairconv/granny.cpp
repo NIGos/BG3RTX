@@ -343,6 +343,7 @@ bool Library::read(const uint8_t* d, size_t size, File& out, std::string* error)
   for (uint32_t s = 0; s < nsec; ++s) {
     const Sec& h = secs[s];
     if (!h.relocs) continue;
+    if (h.relocs > h.usize) return fail("GR2 relocations out of range");
     const size_t bytes = size_t(h.relocs) * 12;
     std::vector<uint8_t> rel(bytes + 8);
     if (h.compression == 4) {

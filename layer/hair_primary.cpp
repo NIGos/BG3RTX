@@ -2073,6 +2073,9 @@ void hair_primary_publish(VkCommandBuffer cmd, uint64_t rec, uint64_t tlas, uint
   if (width != g_px_w || height != g_px_h || !g_pixels.b) {
     release(g_pixels);
     g_px_w = g_px_h = 0;
+    // Round 3 L1: the header still holds the old record's address (freed after the defer lag): tag 0 makes every strand
+    // reader discard until a header with the new record is applied. Before the allocation: also when it fails.
+    dd->vk.CmdFillBuffer(cmd, g_header.b, 0, 4, 0u);
     // 6f: the dense samples live behind the entries and markers (always allocated: 6 KB; written only by a variant
     // specialized with kSpecIdHairDenseSample).
     if (!make(g_pixels, hair_primary::coverage_bytes(width, height) + hair_primary::kDenseBytesAll,
@@ -2084,9 +2087,6 @@ void hair_primary_publish(VkCommandBuffer cmd, uint64_t rec, uint64_t tlas, uint
     }
     g_px_w = width;
     g_px_h = height;
-    // Round 3 L1: the header still holds the old record's address (freed after the defer lag): tag 0 makes every strand
-    // reader discard until a header with the new record is applied.
-    dd->vk.CmdFillBuffer(cmd, g_header.b, 0, 4, 0u);
     g_coverage.clear(); g_last_swap_frame.clear();
     g_pixels_fresh = true;
     log("[hair primary] pixel record %ux%u: %.1f MB", width, height, double(g_pixels.size) / 1048576.0);

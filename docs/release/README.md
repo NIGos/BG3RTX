@@ -16,13 +16,18 @@ This is a beta. Expect bugs. Please report them (see "Reporting a bug").
 - Windows 10 or 11, 64-bit.
 - **NVIDIA GeForce RTX GPU.** BG3RTX is tested only on an RTX 5090. Other RTX cards should work
   but are untested. Ray Reconstruction supports RTX cards.
-  Frame generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50.
+  Frame generation 2x needs RTX 40 or newer; 3x and 4x need RTX 50. It also needs Windows
+  **hardware-accelerated GPU scheduling** on: Settings > System > Display > Graphics, then restart the PC.
+  Without it no frames are generated.
   AMD and Intel GPUs are not qualified for this beta.
 - An NVIDIA Game Ready driver. The recorded test driver is 621.01. Other versions are untested.
   This is a test reference, not a verified minimum driver version.
 - **Baldur's Gate 3 on Steam, Vulkan renderer** (`bin\bg3.exe`, not the DirectX 11 one). Tested with
   game version 4.1.1.7631656 (Patch 8, Hotfix 10). A new game patch can break BG3RTX until it is updated.
-  GOG copies should work through **Choose game folder…** in the launcher but are untested.
+  GOG copies should work through **Choose folder…** in the launcher but are untested.
+- An install folder whose name the game can read. If Windows shows letters there that are not part of your
+  Windows language (for example Cyrillic on an English PC), use a plain folder such as `C:\Games\BG3RTX`.
+  Setup and the launcher tell you.
 - Disk space for the extracted archive plus a growing shader cache in `%LOCALAPPDATA%\BG3RTX`.
   Long-session cache growth is not yet qualified.
 
@@ -57,9 +62,10 @@ are kept. Reinstalling is safe. Existing files replaced on the first install are
 `.bg3rtx_backup` until uninstall. Do not delete that folder.
 
 **Uninstall:** run **Uninstall.cmd** in the install folder. It removes every BG3RTX file, the Start menu
-entry and the shader cache. It restores files backed up before installation and keeps unrelated files.
+entry, the shader cache and the settings window's browser data. It restores files backed up before installation
+and keeps unrelated files and the hair styles you converted (`hair_grooms`).
 Close the game and settings window first. If you set the Steam launch option, clear it by hand.
-`powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepSettings` keeps your `bg3rtx_user.ini`.
+`powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepSettings` keeps your settings (`bg3rtx_user.ini` and `bg3rtx_launcher.ini`).
 Neither script changes the game, saves or registry. For a portable copy, remove its extracted folder
 and clear any Steam launch option; there is no installed Vulkan layer to unregister.
 
@@ -69,7 +75,7 @@ and clear any Steam launch option; there is no installed Vulkan layer to unregis
 |---|---|---|
 | Low | Lowest | Screen-space GI and contact shadows. No RT scene or Ray Reconstruction. |
 | Medium | Higher | Opaque RT scene, RT GI, fast local-light shadows and glossy reflections. |
-| High | High | Adds foliage, grates and chains to the RT scene, Full local-light shadows and Standard reflections; opacity micromaps and cutout masks speed up foliage shadows. |
+| High | High | Adds foliage, grates and chains to the RT scene, Full local-light shadows and Standard reflections. |
 | Ultra | Highest | Two-ray GI, hidden roofs, Full local and interior light shadows with faster light sampling, Rough reflections, water with refraction, Far (6 m) off-screen bounce light, stock hair/scalp shadows and depth of field/bloom smoothing. Rendered frame limit 58 fps. |
 
 High and Ultra also turn on **Low-latency scene** (the lighting no longer waits for the ray-traced scene; saves 0 to
@@ -99,7 +105,7 @@ Video memory for ray tracing is sized by what the scene needs; this is always on
 |---|---|
 | RT sun/local shadows, GI, reflections and RR | Core features; no single per-feature cost |
 | Include hidden roofs (sun shadows) | About 0.3-1.3 ms more, depending on the scene |
-| High/Ultra opacity micromaps and cutout masks | Camp: ray tracing 8.65-8.75 ms instead of 9.37-10.08 ms, same image; falls back to the standard path without hardware or local masks |
+| Opacity micromaps (foliage shadow speed-up) | Not active in the download: they need cutout masks made from game textures, which are not included. Foliage shadows use the standard path |
 | Interior light shadows, respecting the game's shadow flags | About 0.13 ms; brightness unchanged |
 | Off-screen bounce light, Far (6 m) | About 3.2-3.7 ms more indirect lighting; slightly darker, more correct shading |
 | Stock hair/scalp shadows | About 2.3-6.3 ms more ray tracing and 3.2-8.8 ms more indirect lighting, depending on the scene |
@@ -187,7 +193,7 @@ Double-click **Diagnostics.cmd** in the BG3RTX install folder (Windows PowerShel
 with Windows). It creates one timestamped `BG3RTX-diagnostics-*.zip` in that folder and prints its
 contents and size. No save is included by default. It first asks "Include my latest save (helps
 reproduce the problem; contains your character and progress)?"; answer Y to add the newest save of
-`%LOCALAPPDATA%Larian StudiosBaldur's Gate 3PlayerProfiles<profile>SavegamesStory` (by last write)
+`%LOCALAPPDATA%\Larian Studios\Baldur's Gate 3\PlayerProfiles\<profile>\Savegames\Story` (by last write)
 and its `.webp` thumbnail under `saves/<save folder>/`, up to 200 MB (a bigger save is left out and named
 in `CONTENTS.txt`). `-IncludeLatestSave` does the same without the question. To choose one optional save in a file dialog,
 run `Diagnostics.cmd -IncludeSave`; cancel or answer No to keep it out. The dialog shows the save's

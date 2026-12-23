@@ -65,6 +65,10 @@ VkPipelineLayout g_rf_layout = VK_NULL_HANDLE, g_rf_sharc_layout = VK_NULL_HANDL
 VkDescriptorSetLayout g_rf_set_layout = VK_NULL_HANDLE, g_rf_game_layout = VK_NULL_HANDLE;
 void defer_layout_destroy(uint64_t h) { defer(BG3_DEFER_PIPELINE_LAYOUT, h); }
 void rf_gi_drop() {}
+std::set<VkPipeline> g_omm_pipelines, g_handout_pipelines;
+struct { std::unordered_map<VkPipeline, uint32_t> slots; } g_rt_sbt;
+// INSERT retire_pipeline
+// INSERT retire_pipe
 // INSERT make_layout
 // INSERT ensure_ls_layout
 // INSERT ensure_rf_layout
@@ -117,6 +121,8 @@ int main() {
   for (auto p : {&gi::g_rf, &gi::g_rf_sharc}) {
     for (int i = 0; i < 3; ++i) p->variants[std::to_string(i)].pipeline = (VkPipeline)++serial;
     p->pipeline = p->variants["0"].pipeline;
+    for (auto& [name, v] : p->variants)   // every table keyed by the handle
+      gi::g_omm_pipelines.insert(v.pipeline), gi::g_handout_pipelines.insert(v.pipeline), gi::g_rt_sbt.slots[v.pipeline] = 1;
   }
   auto old = gi::g_rf_layout;
   calls = 0; fail_at = 2;
@@ -124,5 +130,7 @@ int main() {
   fail_at = 0; check(gi::ensure_rf_layout((VkDescriptorSetLayout)2));
   check(retired.size() == 8); // six variants and two layouts, each once
   check(gi::g_rf.variants.empty() && gi::g_rf_sharc.variants.empty());
+  // A new pipeline that reuses one of these handles finds nothing of the old one.
+  check(gi::g_omm_pipelines.empty() && gi::g_handout_pipelines.empty() && gi::g_rt_sbt.slots.empty());
   std::printf("%d resource initialization checks passed\n", checks);
 }

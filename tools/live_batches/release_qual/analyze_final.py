@@ -13,7 +13,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from scripts.queue_gates import stamped_lines, windows, complete_period_lines
-from tools.live_batches import live_flow as flow
+from tools.live_batches import live_flow as flow, sane_gates as sane
+
+REFERENCE = Path(__file__).with_name('reference_final.json')
+CONTROL = 'RR'
 
 COSTS = {
     'RT': r'rt passes: GPU cost ([\d.]+) ms/frame',
@@ -100,13 +103,93 @@ def energy(capture):
                 dimensions=[rows[0]['w'], rows[0]['h']], source=str(cap/'dumps.json'))
 
 
+def make_reference(paths, note):
+    """Reference table from kept *.final.json results: two or more runs of today's release profile per job, so that
+    their spread is the cross-run noise. Replace it on purpose when a merged change moves a cost, with the reason."""
+    out = dict(note=note, jobs={})
+    for path in paths:
+        r = flow.read(path)
+        job = out['jobs'].setdefault(r['job'], dict(runs=[], gpu_costs={}, energy=[]))
+        job['runs'].append(Path(path).name)
+        job['energy'].append([e['luminance'] for e in r['energy']])
+        for window, passes in r['gpu_costs'].items():
+            for name, v in passes.items():
+                job['gpu_costs'].setdefault(window, {}).setdefault(name, []).append(v['median_ms'])
+    return out
+
+
+def judge(result, reference):
+    """[(status, text)], worst first (sane_gates.py rules). Costs: a rise beyond the reference runs' spread plus the
+    floor FAILS, such a drop is EXPLAIN (possibly skipped work). Energy: EXPLAIN only, the reference is another run.
+
+    Ray Reconstruction does the same work in every run (fixed resolution), so its own window's RR against the
+    reference RR measures the machine that day: 2.23 to 2.85 ms over the 8 kept smokes, driver and clocks. A cost may
+    move by that ratio on top. An RR rise itself is EXPLAIN: the machine, or RR."""
+    ref, rows = reference['jobs'].get(result['job']), []
+    if not ref:
+        return [(sane.FAIL, f"no reference runs for {result['job']} in {REFERENCE.name}")]
+    for window, passes in result['gpu_costs'].items():
+        rr = ref['gpu_costs'].get(window, {}).get(CONTROL, [])
+        speed = passes[CONTROL]['median_ms'] / (sum(rr) / len(rr)) - 1 if rr and CONTROL in passes else 0
+        for name, v in passes.items():
+            seen = ref['gpu_costs'].get(window, {}).get(name, [])
+            if len(seen) < 2:
+                rows.append((sane.INFO, f'{window} {name}: {v["median_ms"]:.3f} ms, not judged ({len(seen)} reference runs)'))
+                continue
+            lo, hi, mid = min(seen), max(seen), sum(seen) / len(seen)
+            machine = 0 if name == CONTROL or speed * (v['median_ms'] - mid) < 0 else abs(speed) * mid
+            status, delta, noise = sane.compare(lo, hi, v['median_ms'], sane.cost_floor(mid) + machine,
+                                                'equal' if name == CONTROL else 'not higher', off_values=seen)
+            rows.append((status, f'{window} {name}: {v["median_ms"]:.3f} ms, reference {lo:.3f}..{hi:.3f} '
+                                 f'({delta:+.3f}, noise {noise:.3f}, machine speed {machine:.3f})'))
+    for window, passes in ref['gpu_costs'].items():
+        for name in sorted(set(passes) - set(result['gpu_costs'].get(window, {}))):
+            rows.append((sane.EXPLAIN, f'{window} {name}: the reference has this cost line, the run does not'))
+    for i, seen in enumerate(zip(*ref['energy'])):
+        value, mid = result['energy'][i]['luminance'], sum(seen) / len(seen)
+        status, delta, _ = sane.compare(min(seen), max(seen), value, sane.ENERGY_FLOOR_REL * mid, 'equal', off_values=seen)
+        rows.append((status, f'energy {i}: {value:.5f}, reference {min(seen):.5f}..{max(seen):.5f} ({100 * delta / mid:+.2f}%)'))
+    order = [sane.FAIL, sane.EXPLAIN, sane.INFO, sane.OK]
+    return sorted(rows, key=lambda r: order.index(r[0]))
+
+
+def report(result, reference):
+    rows = judge(result, reference)
+    counts = {s: sum(r[0] == s for r in rows) for s in (sane.FAIL, sane.EXPLAIN, sane.INFO, sane.OK)}
+    result.update(status='FAIL' if counts[sane.FAIL] else 'REVIEW_REQUIRED',
+                  verdicts=[list(r) for r in rows if r[0] != sane.OK],
+                  reference_runs=reference['jobs'].get(result['job'], {}).get('runs', []))
+    # The runner keeps the last 6 lines: the worst rows and the summary come last.
+    for status, text in reversed(rows):
+        if status in (sane.FAIL, sane.EXPLAIN):
+            print(f'  {status} {text}')
+    if counts[sane.FAIL]:
+        print(f'  If a merged change explains the rise, refresh {REFERENCE.name} (--make-reference) and say why in its note.')
+    print(f"final {result['job']}: {result['status']}; " + ', '.join(f'{n} {s}' for s, n in counts.items()))
+    return 1 if counts[sane.FAIL] else 0
+
+
+def stored(argv):
+    ap = argparse.ArgumentParser(description='Reference table and stored results; no log is read.')
+    ap.add_argument('--make-reference', nargs='+', default=[], metavar='FINAL_JSON')
+    ap.add_argument('--note', default='')
+    ap.add_argument('--rejudge', nargs='+', default=[], metavar='FINAL_JSON')
+    a = ap.parse_args(argv)
+    if a.make_reference:
+        if not a.note:
+            ap.error('--make-reference needs --note: which profile and why')
+        flow.write(REFERENCE, make_reference(a.make_reference, a.note))
+    return max([report(flow.read(p), flow.read(REFERENCE)) for p in a.rejudge], default=0)
+
+
 def main():
+    if {'--make-reference', '--rejudge'} & set(sys.argv):
+        return stored(sys.argv[1:])
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--job', required=True)
     ap.add_argument('--log', required=True)
     ap.add_argument('--runner', required=True)
     ap.add_argument('--capture', nargs='+')
-    ap.add_argument('--baseline-capture', nargs='*', default=[])
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
     job, plan, _ = flow.load_job(a.job)
@@ -117,33 +200,12 @@ def main():
         raise ValueError(f'expected {expected} energy exports, got {len(captures)}')
     result = dict(job=job['name'], gpu_costs=costs(a.log, a.runner, plan),
                   energy=[energy(p) for p in captures],
-                  status='REVIEW_REQUIRED', visual='Inspect cutout edges / stock cards and face-neck shadows.')
-    predicted = flow.read(Path(__file__).with_name('predicted_final.json'))
-    result['cost_vs_reference'] = {}
-    for label, passes in result['gpu_costs'].items():
-        key = 'rel3' if 'dialogue' in job['name'] else ('rel2' if 'rel2' in label else 'rel1')
-        reference = predicted['references'][key]['gpu_costs']
-        baseline = reference.get(label.rsplit('--', 1)[-1], {})
-        # Some historical phases ended before the core timers emitted a whole
-        # period. Preserve that absence rather than borrowing a different view.
-        result['cost_vs_reference'][label] = {name: dict(reference=key,
-            delta_ms=value['median_ms']-baseline[name]['median_ms'],
-            outside_observed_range=not baseline[name]['min_ms'] <= value['median_ms'] <= baseline[name]['max_ms'])
-            for name, value in passes.items() if name in baseline}
+                  visual='Inspect cutout edges / stock cards and face-neck shadows.')
     result['omm_downgrades'] = omm_downgrades(a.log, a.runner, plan)
-    result['baseline_energy'] = [energy(p) for p in a.baseline_capture]
-    if not a.baseline_capture:
-        keys = ['rel3'] if 'dialogue' in job['name'] else ['rel1', 'rel2']
-        result['baseline_energy'] = [predicted['references'][key]['energy'] for key in keys]
-    result['signed_energy_delta'] = [dict(delta=n['luminance']-b['luminance'],
-        percent=100*(n['luminance']/b['luminance']-1) if b['luminance'] else None)
-        if b else dict(status='UNAVAILABLE: historical smoke exported no float energy')
-        for n, b in zip(result['energy'], result['baseline_energy'])]
-    result['energy_limitations'] = ('Historical scene comparisons are descriptive, never cross-run image A/B. '
-        'No scene/profile-matched baseline or repeats means no energy/noise pass. '
-        'Read predicted_final.json cost references; explain each signed change outside observed range.')
+    code = report(result, flow.read(REFERENCE))
     flow.write(a.out, result)
+    return code
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

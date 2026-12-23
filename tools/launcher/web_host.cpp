@@ -44,6 +44,7 @@ namespace {
 namespace st = bg3::settings;
 constexpr UINT work_done = WM_APP + 32;
 constexpr UINT work_progress = WM_APP + 33;
+constexpr UINT view_lost = WM_APP + 34;   // the WebView is gone: fall back to the basic window
 struct Host {
   HWND window{};
   ComPtr<ICoreWebView2Controller> controller;
@@ -52,7 +53,8 @@ struct Host {
   State state;
   std::unique_ptr<Bridge> bridge;
   std::wstring game, shot, shot_view, export_path;
-  std::string session;
+  std::string session, disk_text;   // disk_text: bg3rtx_user.ini as this window last read or wrote it
+  int reloads{};                   // the page was reloaded after its process died
   st::Map baseline;
   bool no_game{}, report{}, failed{}, ready{}, busy{}, closed{}, shot_bottom{};
   bool hidden{};            // minimised: the WebView is hidden and suspended, and no state is sent to it
@@ -107,8 +109,18 @@ std::wstring browse_granny(HWND owner,const std::wstring& current) {
 void send(Host& h,const std::string& json) {if(h.view){h.last_state=json;h.view->PostWebMessageAsJson(widen(json).c_str());}}
 // Every 2 s (timer 1). The page rebuilds itself from each state it receives, so an unchanged state is not sent again:
 // while the game runs the launcher then costs two process snapshots and a few file checks per tick, and no WebView work.
+// Another program (a text editor, --preset) changed the settings: load them before anything is shown or written, so
+// this window never writes its older values over them.
+void sync_settings(Host& h) {
+  if(h.no_game||h.busy||!h.bridge||!h.state.settings_readable)return;
+  std::string now;if(!read_file(user_ini_path(),now)||now==h.disk_text)return;
+  load_state(h.state);h.disk_text=h.state.user_text;h.bridge->settings_reloaded();
+  int others=0;const bool pending=game_running()&&ui_state::restart(h.baseline,effective(h.state));
+  auto names=pending?ui_state::restart_names(h.baseline,effective(h.state),&others):std::vector<std::string>{};h.bridge->set_restart(std::move(names),pending?others:0);
+}
 void refresh(Host& h) {
   if(h.busy||!h.bridge)return;
+  sync_settings(h);
   auto session=session_token();
   if(session!=h.session){h.session=session;h.baseline=effective(h.state);h.bridge->set_restart({});}
   h.bridge->set_mod_status(file_exists(exe_dir()+L"\\VkLayer_bg3rtx.dll")&&file_exists(exe_dir()+L"\\bg3rtx_core.dll")?"Mod files present":"Mod files missing");
@@ -276,6 +288,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM w,LPARAM l) {
       if(!h->after_work.empty()){h->reply=h->bridge->handle(h->after_work);h->after_work.clear();}
       send(*h,h->reply);return 0;
     case work_progress:send(*h,"{\"type\":\"progress\",\"done\":"+std::to_string(w)+",\"total\":"+std::to_string(l)+"}");return 0;
+    case view_lost:h->cancel=true;h->failed=true;DestroyWindow(window);return 0;
     case WM_CLOSE:
       if(h->busy){h->cancel=true;return 0;}
       // Every change is already in the file (instant apply): nothing to ask.
@@ -322,7 +335,7 @@ int run(HINSTANCE inst,const std::wstring& game,bool report,bool no_game,const s
     if(!h.no_game&&!valid_game_dir(h.game))h.game=detect_game_dir();
     // Screenshot mode does not read player configuration or probe hardware.
     if(screenshot.empty()){
-      load_state(h.state);h.baseline=effective(h.state);h.session=session_token();
+      load_state(h.state);h.disk_text=h.state.user_text;h.baseline=effective(h.state);h.session=session_token();
       std::string text;read_file(root_dir()+L"\\bg3rtx_ui.ini",text);auto saved=st::parse_ini(text);
       bool pending=ui_state::same_session(st::lookup(saved,"session"),h.session)&&st::lookup(saved,"pending_restart")=="1";
       if(pending)for(auto& kv:saved)if(kv.first.rfind("baseline_",0)==0)h.baseline[kv.first.substr(9)]=kv.second;
@@ -336,7 +349,7 @@ int run(HINSTANCE inst,const std::wstring& game,bool report,bool no_game,const s
         bool pending=game_running()&&ui_state::restart(h.baseline,after);std::wstring err;
         if(!write_file_atomic(root_dir()+L"\\bg3rtx_ui.ini",ui_state::serialize(4,pending,h.session,h.baseline),&err)){error="Settings not saved. Restart information could not be saved.\n"+narrow(err);return false;}
         if(!write_file_atomic(user_ini_path(),text,&err)){error="Settings not saved. Nothing was changed.\n"+narrow(err);return false;}
-        candidate.user_text=text;candidate.user=st::parse_ini(text);candidate.loaded=candidate.values;candidate.loaded_dlss5_runtime_path=candidate.dlss5_runtime_path;
+        h.disk_text=text;candidate.user_text=text;candidate.user=st::parse_ini(text);candidate.loaded=candidate.values;candidate.loaded_dlss5_runtime_path=candidate.dlss5_runtime_path;
         {int others=0;auto names=pending?ui_state::restart_names(h.baseline,after,&others):std::vector<std::string>{};h.bridge->set_restart(std::move(names),pending?others:0);}return true;
       };
       hooks.play=[&h](std::string& error){
@@ -386,6 +399,7 @@ int run(HINSTANCE inst,const std::wstring& game,bool report,bool no_game,const s
         if(!h.prep->act(action,value))return false;h.prep->tick(game_running());return true;};
       h.bridge=std::make_unique<Bridge>(h.state,std::move(hooks));h.bridge->set_version(product_version());
       h.bridge->set_game_path(narrow(h.game));
+      h.bridge->set_scheduling(read_gpu_scheduling());h.bridge->set_install_problem(install_path_problem());
       h.bridge->set_compatibility(inspect_graphics());{int others=0;auto names=pending?ui_state::restart_names(h.baseline,effective(h.state),&others):std::vector<std::string>{};h.bridge->set_restart(std::move(names),pending?others:0);}
       h.bridge->set_status("");   // the page shows a missing game folder itself
     } else review_bridge(h,shot_view);
@@ -439,11 +453,18 @@ int run(HINSTANCE inst,const std::wstring& game,bool report,bool no_game,const s
                 h.export_path=choose_zip(h.window);
                 if(h.export_path.empty()){h.bridge->set_status("Save cancelled. Preview kept.");send(h,h.bridge->state_json());return S_OK;}
               }
+              sync_settings(h);
               // Only bounded allowlisted collection runs on a worker; mutations stay serialized.
               if(Bridge::is_collection_intent(text)||Bridge::is_export_intent(text)){
                 h.busy=true;h.cancel=false;h.worker=std::thread([&h,text]{try{h.reply=h.bridge->handle(text);}catch(...){h.bridge->set_status("Report failed. Preview and settings are kept.");h.reply=h.bridge->state_json();}PostMessageW(h.window,work_done,0,0);});}
               else send(h,h.bridge->handle(text));return S_OK;
             }).Get(),&token);
+            // The browser process died: the basic window takes over. Only the page died: load it again once.
+            h.view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([&h](ICoreWebView2* view,ICoreWebView2ProcessFailedEventArgs* args)->HRESULT{
+              COREWEBVIEW2_PROCESS_FAILED_KIND kind{};args->get_ProcessFailedKind(&kind);
+              if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)PostMessageW(h.window,view_lost,0,0);
+              else if(kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED){if(h.reloads++)PostMessageW(h.window,view_lost,0,0);else{h.last_state.clear();view->Reload();}}
+              return S_OK;}).Get(),&token);
             h.view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([&h](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args)->HRESULT {
               BOOL ok{};args->get_IsSuccess(&ok);if(!ok){COREWEBVIEW2_WEB_ERROR_STATUS error{};args->get_WebErrorStatus(&error);fail(h,"Navigation",HRESULT(error));return S_OK;}h.ready=true;KillTimer(h.window,3);
               if(!h.shot.empty()){if(h.bridge)send(h,h.bridge->state_json());SetTimer(h.window,2,1600,nullptr);}

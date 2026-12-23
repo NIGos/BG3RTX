@@ -136,8 +136,8 @@ bool read_lod(const Loaded& l, uint32_t index, std::vector<uint8_t>& bytes, Lod&
     // The whole file (LOD 0's streams), decoded to this LOD's v2 bytes, then the v2 checks. Logged per decode: one
     // per groom upload (round 3 M6 uploads a LOD once), the cost line of docs/RTX_HAIR_ROADMAP.md 2b.
     if (l.size >= (uint64_t(1) << 31)) return false;
-    FILE* f = nullptr;
-    if (fopen_s(&f, l.path.c_str(), "rb") != 0 || !f) return false;
+    FILE* f = open_retry(l.path.c_str(), t_decode_worker ? 5 : 1);
+    if (!f) return false;
     std::vector<uint8_t> file;
     bool ok = _fseeki64(f, 0, SEEK_END) == 0 && uint64_t(_ftelli64(f)) == l.size && _fseeki64(f, 0, SEEK_SET) == 0;
     if (ok) {
@@ -160,8 +160,8 @@ bool read_lod(const Loaded& l, uint32_t index, std::vector<uint8_t>& bytes, Lod&
   }
   const uint64_t begin = l.lod_at[index], end = l.lod_at[index + 1];
   if (end <= begin || end - begin >= (uint64_t(1) << 31)) return false;
-  FILE* f = nullptr;
-  if (fopen_s(&f, l.path.c_str(), "rb") != 0 || !f) return false;
+  FILE* f = open_retry(l.path.c_str(), t_decode_worker ? 5 : 1);
+  if (!f) return false;
   // The index entry must still describe this file (it may have been replaced since startup): size and header.
   uint8_t head[40 + kSamples * 8] = {};
   bool ok = _fseeki64(f, 0, SEEK_END) == 0 && uint64_t(_ftelli64(f)) == l.size && _fseeki64(f, 0, SEEK_SET) == 0;
@@ -217,7 +217,12 @@ LodDecode read_lod_async(const Loaded& l, uint32_t index, std::vector<uint8_t>& 
         src = g_decode_src[k];
       }
       Decoded out;
-      const bool ok = read_lod(*src, k.second, out.bytes, out.lod);
+      bool ok = false;
+      try {
+        ok = read_lod(*src, k.second, out.bytes, out.lod);
+      } catch (const std::bad_alloc&) {   // a damaged file or no memory left: this groom keeps its cards
+        log("[hair groom] %s: LOD %u not decoded, out of memory", src->path.c_str(), k.second);
+      }
       std::lock_guard done(g_decode_mu);
       g_decode_slots.finish(k, ok, std::move(out));
     });

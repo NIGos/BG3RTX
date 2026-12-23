@@ -74,6 +74,14 @@ inline bool looked(Retry& r, bool full, bool captured, uint64_t now, const MaskI
   return false;
 }
 
+// A staged capture that was dropped or could not be written: wait and look again. Counted as a look without a capture, so a
+// lasting failure (disk full) ends at kNeverFullChecks tries.
+inline void capture_failed(Retry& r, uint64_t now) {
+  r.state = RetryState::Waiting;
+  r.captured = {};
+  looked(r, false, false, now);
+}
+
 // Card stretch: per triangle edge, the posed length over the first-seen length (min, median, max). Edges with a
 // first-seen length below 1e-6 m are skipped. corner positions are in index order (3 per triangle).
 struct Stretch { float min = 1, median = 1, max = 1; };

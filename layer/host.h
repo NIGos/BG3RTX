@@ -249,6 +249,7 @@ struct CmdState {
   std::vector<std::pair<VkImage, VkImageLayout>> sl_layouts;
   std::vector<std::pair<VkImage, VkImageLayout>> sl_input_layouts; // actual layouts for diagnostic reads
   bool sl_cam_valid = false;
+  bool sl_game_reset = false;   // the game's upscaler evaluate carried Reset=1 (applied at submit)
   Bg3Binding sl_mvec_copy{};
   Bg3Binding sl_depth_copy{};
   Bg3Binding sl_hudless{}, sl_ui{}; // publish composite inputs in submit order

@@ -51,9 +51,10 @@ function CheckRemoved([bool]$keep) {
   Require (@(AppsEntries).Count -eq 0) 'Uninstaller left the HKCU Apps entry'
   $remaining = @(Get-ChildItem -LiteralPath $install -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($install.Length + 1) })
   $expected = @('unrelated.txt')
-  if ($keep) { $expected += 'bg3rtx_user.ini' }
+  if ($keep) { $expected += 'bg3rtx_user.ini', 'bg3rtx_ui.ini' }
   Require (@(Compare-Object ($expected | Sort-Object) ($remaining | Sort-Object)).Count -eq 0) "Uninstaller leftovers/settings mismatch: $($remaining -join ', ')"
   Require (-not (Test-Path -LiteralPath $cache)) 'Uninstaller retained shader cache file'
+  Require (-not (Test-Path -LiteralPath $browser)) 'Uninstaller retained the settings window browser data'
 }
 Require (@(AppsEntries).Count -eq 0) 'Existing BG3RTX Apps entry: refusing to modify an existing installation'
 $TestRoot = [IO.Path]::GetFullPath($TestRoot)
@@ -72,6 +73,11 @@ New-Item -ItemType Directory -Path $install | Out-Null
 $cache = Join-Path $env:LOCALAPPDATA 'BG3RTX\shader_cache\setup-test.bin'
 New-Item -ItemType Directory -Force -Path (Split-Path $cache) | Out-Null
 [IO.File]::WriteAllText($cache, 'throwaway shader cache')
+# What the launcher writes at run time.
+[IO.File]::WriteAllText((Join-Path $install 'bg3rtx_ui.ini'), 'window state')
+$browser = Join-Path $env:LOCALAPPDATA 'BG3RTX\WebView2\EBWebView\state.bin'
+New-Item -ItemType Directory -Force -Path (Split-Path $browser) | Out-Null
+[IO.File]::WriteAllText($browser, 'browser data')
 # No shell shortcuts are created in the user's real Start menu or desktop.
 $setupArguments = '/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /TASKS="" /DIR="' + $install + '"'
 $uninstaller = Join-Path $install 'setup-support\unins000.exe'

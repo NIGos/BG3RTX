@@ -1,3 +1,4 @@
+#include "../common/gi_mv_source.h"
 #include "../common/native_hit_gi_bindings.h"
 #include "../common/native_hit_rf_bindings.h"
 #include "../common/native_hit_tileset_fields.h"
@@ -118,6 +119,10 @@ VkShaderStageFlags hit_gi_set_stages() {
   return VK_SHADER_STAGE_COMPUTE_BIT | (host->rt_pipeline.available ? VK_SHADER_STAGE_RAYGEN_BIT_KHR : 0u);
 }
 void hit_gi_rt_drop(bool em_only);
+// Every replaced or dropped pipeline goes through these: a VkPipeline handle can be reused after its destruction, so
+// nothing keyed by the handle (OMM and handout capability, the raygen SBT slot) may outlive it.
+void retire_pipeline(VkPipeline pipeline);
+void retire_pipe(Pipe& p);
 
 // Background pipeline builds (common/pipeline_async.h): two workers below normal priority. Joined in
 // gi_release (before FreeLibrary: never from the DLL's static destructors).
@@ -216,6 +221,10 @@ std::unordered_set<VkPipeline> g_omm_pipelines;
 // rt_scene_handout=2 (docs/SCENE_HANDOUT_DESIGN.md increment 3): the pipelines built with constant 1051 = 1, which trace
 // the scene by the stamp's address and may therefore run with the dummy TLAS in binding 18.
 std::unordered_set<VkPipeline> g_handout_pipelines;
+void retire_pipe(Pipe& p) {
+  for (const auto& [slot, v] : p.variants) retire_pipeline(v.pipeline);   // p.pipeline is always one of them
+  p = Pipe{};
+}
 struct HandoutFrame {
   uint64_t frame = 0;
   VkAccelerationStructureKHR dummy = VK_NULL_HANDLE;
@@ -494,8 +503,7 @@ bool g_rg_ran = false;   // this frame's D-RF ran an RF_HIT_GI variant (its coun
 int g_rg_logged = -1;   // the logged (mode, built) state: mode x 2 + built, -1 none
 void rf_gi_drop() {
   for (Pipe& p : g_rf_shade_gi) {
-    for (const auto& [slot, v] : p.variants) host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)v.pipeline);
-    p = Pipe{};
+    retire_pipe(p);
   }
   for (VkPipelineLayout& l : g_rf_shade_gi_layout) {
     defer_layout_destroy(uint64_t(l));
@@ -540,6 +548,21 @@ VkImageView g_mv_view = VK_NULL_HANDLE;
 VkImageLayout g_mv_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 float g_mv_scale[2] = {0, 0};
 uint64_t g_mv_frame = 0;   // frame in which the velocity pass was last seen writing the MVs
+// gi_mv_copy=1: our own copy of the motion vectors, recorded at the end of the velocity pass (common/gi_mv_source.h).
+// Always left in SHADER_READ_ONLY. It is ours, so no level load can destroy it under a recorded lighting buffer.
+Bg3Image g_mv_copy{};
+uint32_t g_mv_copy_w = 0, g_mv_copy_h = 0;
+uint64_t g_mv_copy_frame = 0;   // frame the newest copy was recorded in (0 none)
+bool g_mv_is_copy = false;      // g_mv_image / g_mv_view name the copy this frame
+struct MvStats { uint32_t frames = 0, has_mv = 0, source[uint32_t(bg3::gi_mv::Source::kCount)] = {}; } g_mv_stats;
+void mv_copy_release() {
+  host->defer_destroy(BG3_DEFER_IMAGE_VIEW, uint64_t(g_mv_copy.view));
+  host->defer_destroy(BG3_DEFER_IMAGE, uint64_t(g_mv_copy.image));
+  host->defer_destroy(BG3_DEFER_MEMORY, uint64_t(g_mv_copy.memory));
+  g_mv_copy = Bg3Image{};
+  g_mv_copy_w = g_mv_copy_h = 0;
+  g_mv_copy_frame = 0;
+}
 
 // GPU timing: 4 timestamps per frame (pre start/end, post start/end) in a ring
 // of 8 frames, read back a few frames later without waiting.
@@ -932,15 +955,13 @@ bool ensure_rf_layout(VkDescriptorSetLayout game) {
   VkPipelineLayout next_layout = VK_NULL_HANDLE;
   if (!make_layout(kRfBindings, &next_set, &next_layout, host_layout, game)) return false;
   if (g_rf_layout) {
-    for (const auto& [slot, v] : g_rf.variants) host->defer_destroy(BG3_DEFER_PIPELINE, uint64_t(v.pipeline));
+    retire_pipe(g_rf);
     defer_layout_destroy(uint64_t(g_rf_layout));
     host->defer_destroy(BG3_DEFER_DESCRIPTOR_SET_LAYOUT, (uint64_t)g_rf_set_layout);
-    g_rf = Pipe{};
     g_rf_layout = VK_NULL_HANDLE;
     g_rf_set_layout = VK_NULL_HANDLE;
-    for (const auto& [slot, v] : g_rf_sharc.variants) host->defer_destroy(BG3_DEFER_PIPELINE, uint64_t(v.pipeline));
+    retire_pipe(g_rf_sharc);
     defer_layout_destroy(uint64_t(g_rf_sharc_layout));
-    g_rf_sharc = Pipe{};
     g_rf_sharc_layout = VK_NULL_HANDLE;
     rf_gi_drop();
     host->log("rf: the lighting's set 1 layout changed (%p -> %p); rebuilding", (void*)g_rf_game_layout, (void*)game);
@@ -1225,10 +1246,8 @@ bool ensure_ls_box_layout(VkDescriptorSetLayout game) {
   VkDescriptorSet unused;
   if (!host->rt_alpha || !host->rt_alpha(&host_layout, &unused) || !host_layout) return false;
   if (g_ls_box_layout) {
-    for (Pipe* p : {&g_ls_box, &g_ls_full_box, &g_ls_native_full_box, &g_ls_box_k, &g_ls_full_box_k, &g_ls_full_box_occ}) {
-      host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)p->pipeline);
-      *p = Pipe{};
-    }
+    for (Pipe* p : {&g_ls_box, &g_ls_full_box, &g_ls_native_full_box, &g_ls_box_k, &g_ls_full_box_k, &g_ls_full_box_occ})
+      retire_pipe(*p);   // every variant, not only the active one
     defer_layout_destroy(uint64_t(g_ls_box_layout));
     g_ls_box_layout = VK_NULL_HANDLE;
     host->log("ls: the lighting's set 1 layout changed (%p -> %p); rebuilding the box-light pipelines",
@@ -1417,12 +1436,11 @@ bool refresh(Pipe& p, const char* file, VkPipelineLayout layout = VK_NULL_HANDLE
     p.pipeline = bg3::pipe_async::select_pipeline(st, VkPipeline{}, p.pipeline);
     return p.pipeline != VK_NULL_HANDLE;
   }
-  g_omm_pipelines.erase(slot.pipeline);
+  retire_pipeline(slot.pipeline);
   if(omm)g_omm_pipelines.insert(VkPipeline(r.pipeline));
-  g_handout_pipelines.erase(slot.pipeline);   // rt_scene_handout=2 binds the dummy TLAS only for these
+  // rt_scene_handout=2 binds the dummy TLAS only for these
   if (specs.key().find("#" + std::to_string(sv::kSpecIdSceneHandout) + "=1") != std::string::npos)
     g_handout_pipelines.insert(VkPipeline(r.pipeline));
-  host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)slot.pipeline);
   slot.pipeline = VkPipeline(r.pipeline);
   slot.generation = r.generation;
   slot.file = slot_key;
@@ -2642,10 +2660,7 @@ bool hair_spec_dispatch(VkCommandBuffer cmd, Bound& b, const Snapshot& s, const 
 
 // ---- rt_hit_emission (M4.4): the emissive scene set for the hit-GI / rf_hit_shade variants ----
 void hit_em_drop() {
-  for (Pipe* p : {&g_hit_gi_em[0], &g_hit_gi_em[1], &g_hit_gi_em[2], &g_hit_gi_em[3]}) {
-    for (const auto& [slot, v] : p->variants) host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)v.pipeline);
-    *p = Pipe{};
-  }
+  for (Pipe* p : {&g_hit_gi_em[0], &g_hit_gi_em[1], &g_hit_gi_em[2], &g_hit_gi_em[3]}) retire_pipe(*p);
   for (VkPipelineLayout* l : {&g_hit_gi_em_layout[0], &g_hit_gi_em_layout[1], &g_hit_gi_em_layout[2], &g_hit_gi_em_layout[3]}) {
     defer_layout_destroy(uint64_t(*l));
     *l = VK_NULL_HANDLE;
@@ -2989,6 +3004,12 @@ struct RtSbt {
   std::unordered_map<VkPipeline, uint32_t> slots;   // one raygen record per pipeline, round robin over kRtSbtSlots
 };
 RtSbt g_rt_sbt;
+void retire_pipeline(VkPipeline pipeline) {
+  g_omm_pipelines.erase(pipeline);
+  g_handout_pipelines.erase(pipeline);
+  g_rt_sbt.slots.erase(pipeline);   // else a reused handle would trace with the old shader's group handle
+  host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)pipeline);
+}
 constexpr uint32_t kRtSbtSlots = 64;
 uint32_t g_rt_path_logged = UINT32_MAX;
 
@@ -2998,11 +3019,7 @@ bool rt_pipe_entry_points() {
 }
 void hit_gi_rt_drop(bool em_only) {
   for (unsigned i = em_only ? 1u : 0u; i < 2u; ++i) {
-    for (const auto& [slot, v] : g_hit_gi_rt[i].variants) {
-      g_rt_sbt.slots.erase(v.pipeline);
-      host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)v.pipeline);
-    }
-    g_hit_gi_rt[i] = Pipe{};
+    retire_pipe(g_hit_gi_rt[i]);
     defer_layout_destroy(uint64_t(g_hit_gi_rt_layout[i]));
     g_hit_gi_rt_layout[i] = VK_NULL_HANDLE;
   }
@@ -3532,12 +3549,35 @@ bool run_pre(VkCommandBuffer cmd, Snapshot& s) {
     VkImageView v;
     VkFormat f;
     float sc[2];
-    // Only an image seen being written this frame is known to be alive.
-    if (host->dlss_motion_vectors && host->dlss_motion_vectors(&im, &v, &f, sc) && f == VK_FORMAT_R16G16_SFLOAT &&
+    // gi_mv_copy=0: only an image seen being written this frame is known to be alive. The lighting is normally recorded
+    // before the velocity pass of its frame, so this is rarely true (the "gi: motion vectors" stats line counts it).
+    g_mv_is_copy = false;
+    using MvSource = bg3::gi_mv::Source;
+    const bool want_copy = host->cfg_int("gi_mv_copy", 0) != 0;
+    const MvSource src = want_copy ? bg3::gi_mv::pick(g_mv_copy_frame, host->frame_index(), g_mv_copy_w, g_mv_copy_h, g_w, g_h)
+                                   : bg3::gi_mv::pick(g_mv_frame, host->frame_index(), g_w, g_h, g_w, g_h);
+    if (want_copy) {
+      g_mv_image = VK_NULL_HANDLE, g_mv_view = VK_NULL_HANDLE;
+      if (bg3::gi_mv::usable(src) && host->dlss_motion_vectors && host->dlss_motion_vectors(&im, &v, &f, sc)) {
+        g_mv_image = g_mv_copy.image, g_mv_view = g_mv_copy.view, g_mv_scale[0] = sc[0], g_mv_scale[1] = sc[1];
+        g_mv_is_copy = true;
+      }
+    } else if (host->dlss_motion_vectors && host->dlss_motion_vectors(&im, &v, &f, sc) && f == VK_FORMAT_R16G16_SFLOAT &&
         g_mv_layout != VK_IMAGE_LAYOUT_UNDEFINED && g_mv_frame == host->frame_index()) {
       g_mv_image = im, g_mv_view = v, g_mv_scale[0] = sc[0], g_mv_scale[1] = sc[1];
     } else {
       g_mv_image = VK_NULL_HANDLE, g_mv_view = VK_NULL_HANDLE;
+    }
+    ++g_mv_stats.frames;
+    ++g_mv_stats.source[uint32_t(src)];
+    g_mv_stats.has_mv += g_mv_view && host->cfg_int("gi_reproject", 1) != 0;
+    if (g_mv_stats.frames >= stats_period(600)) {
+      const auto n = [&](MvSource k) { return g_mv_stats.source[uint32_t(k)]; };
+      log_stats("gi: motion vectors (%u frames, gi_mv_copy %d): has_mv 1 on %u; velocity pass recorded this frame %u, "
+                "last frame %u, older %u, never %u, other size %u",
+                g_mv_stats.frames, int(want_copy), g_mv_stats.has_mv, n(MvSource::kThisFrame), n(MvSource::kLastFrame),
+                n(MvSource::kStale), n(MvSource::kNone), n(MvSource::kSize));
+      g_mv_stats = MvStats{};
     }
   }
   // rt_sun_replace: this frame's trust slot (binding 47), before the descriptors are gathered.
@@ -3559,8 +3599,8 @@ bool run_pre(VkCommandBuffer cmd, Snapshot& s) {
     tlas = VK_NULL_HANDLE;   // (the statistics buffer is binding 20 and must exist)
   s.gi = host->cfg_int("gi", 1) != 0;
   // Hybrid GI: ray queries replace the screen-space march (and do the AO rays too).
-  const bool gi_rt = tlas && s.gi && host->cfg_int("gi_rt", 1);
-  const bool rt_shadows = tlas && s.shadow.view && host->cfg_int("rt_shadows", 1) && g_sunt_ok;
+  bool gi_rt = tlas && s.gi && host->cfg_int("gi_rt", 1);
+  bool rt_shadows = tlas && s.shadow.view && host->cfg_int("rt_shadows", 1) && g_sunt_ok;
   // D-LS runs after the lighting (run_post); it needs the TLAS and the light list.
   s.ls = tlas && host->cfg_int("rt_local_shadows", 1) && s.ls_ok && ensure_ls_layout() &&
          refresh(g_ls, "gi/rt_local_shadows.hlsl", g_ls_layout);
@@ -3648,13 +3688,27 @@ bool run_pre(VkCommandBuffer cmd, Snapshot& s) {
     host->pan_capture(cmd, "albedo", &s.alb);
     host->pan_capture(cmd, "material", &s.mat);
   }
+  // A refused ray-origin or primary dispatch (no usable scene tuple): the frame continues as one without a TLAS
+  // (screen-space GI, contact shadows) instead of losing its whole lighting work.
+  auto drop_rt = [&] {
+    if (s.sharc) sharc_end(cmd);
+    s.sharc = s.rf_sharc = s.ls = s.rf = s.rf_validate = false;
+    tlas = VK_NULL_HANDLE;
+    gi_rt = rt_shadows = false;
+    pc.rt_origin = 0;
+    static uint64_t dropped = 0;
+    if (++dropped <= 4 || dropped % 300 == 0)
+      host->log("rt: ray-origin dispatch refused, frame %llu falls back to the screen-space passes (%llu so far)",
+                (unsigned long long)host->frame_index(), (unsigned long long)dropped);
+  };
   // Robust ray origins first: every ray-traced pass (and D-LS after the lighting) reads them.
   if (tlas && pc.rt_origin != 0) {
     rt_begin();
     pass_timestamp(cmd, kOrigin, 0);
-    if(!dispatch(cmd, g_rt_origin, b, pc, g_w, g_h, true))return false;
-    pass_timestamp(cmd, kOrigin, 1);
-    if(g_hair_origin_cap && g_hair_origin_last_mode!=uint32_t(s.hair_physical_origin)){
+    const bool origin_applied = dispatch(cmd, g_rt_origin, b, pc, g_w, g_h, true);
+    pass_timestamp(cmd, kOrigin, 1, origin_applied);
+    if (!origin_applied) drop_rt();
+    else if(g_hair_origin_cap && g_hair_origin_last_mode!=uint32_t(s.hair_physical_origin)){
       g_hair_origin_last_mode=uint32_t(s.hair_physical_origin);
       host->log("[hair origin] frame %llu secondary origin mode %u; virtual primary/history unchanged",(unsigned long long)host->frame_index(),g_hair_origin_last_mode);
     }
@@ -3663,11 +3717,12 @@ bool run_pre(VkCommandBuffer cmd, Snapshot& s) {
   if ((s.pan || host->cfg_int("rt_primary_check", 0)) && tlas &&
       refresh(g_pan_primary, primary_shader, g_rt_layout)) {
     // rt_origin above may have bound its pipeline and push set: hand the game its own back.
-    if(!dispatch(cmd, g_pan_primary, b, pc, g_w, g_h, true)){host->restore_bindings(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);return false;}
+    const bool primary_applied = dispatch(cmd, g_pan_primary, b, pc, g_w, g_h, true);
+    if (!primary_applied) drop_rt();
     Bg3Binding im{};
     im.image = g_aux.image; im.format = VK_FORMAT_R16G16B16A16_SFLOAT;
     im.layout = VK_IMAGE_LAYOUT_GENERAL; im.width = g_w; im.height = g_h;
-    if (s.pan) host->pan_capture(cmd, "primary", &im);
+    if (s.pan && primary_applied) host->pan_capture(cmd, "primary", &im);
     memory_barrier(cmd, kAll, kCS);
   }
   // SHaRC: last frame's injections into the cache before this frame's GI rays read it.
@@ -3704,7 +3759,7 @@ bool run_pre(VkCommandBuffer cmd, Snapshot& s) {
   if (s.gi) {
     // The MVs are sampled in SHADER_READ_ONLY by the traces (bounce
     // reprojection) and the temporal pass; their pass may leave them elsewhere.
-    bool mv_move = pc.has_mv && g_mv_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    bool mv_move = pc.has_mv && !g_mv_is_copy && g_mv_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (mv_move) image_layout(cmd, g_mv_image, g_mv_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kAll, kCS);
     trace_timing_collect();
     trace_timestamp(cmd, 0);
@@ -4092,7 +4147,7 @@ void run_post(VkCommandBuffer cmd, const Snapshot& s) {
     rp.rf_validate = s.rf_validate ? 1u : 0u;
     rf_timing_collect();
     // The reprojection samples the MVs in SHADER_READ_ONLY (as the GI traces do).
-    bool mv_move = rp.has_mv && g_mv_image && g_mv_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    bool mv_move = rp.has_mv && g_mv_image && !g_mv_is_copy && g_mv_layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (mv_move) image_layout(cmd, g_mv_image, g_mv_layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kAll, kCS);
     // rf_hit_gi's device-local counters: zeroed before the timed region (rf_stats only).
     const bool rg_stats = rp.rf_stats && host->cfg_int("rf_hit_gi", 0) && host->cfg_int("rf_hit_shade", 0) && g_stats_buf &&
@@ -4364,8 +4419,40 @@ void gi_on_dispatch_pre(VkCommandBuffer cmd, const Bg3DispatchInfo* d) {
 
 void gi_on_dispatch(VkCommandBuffer, const Bg3DispatchInfo*) {}
 
+// gi_mv_copy=1: the velocity pass has just ended in `cmd`, so its image is alive, complete and in the pass's layout.
+static void mv_copy_record(VkCommandBuffer cmd, const Bg3PassInfo* p) {
+  if (p->color_layouts[0] == VK_IMAGE_LAYOUT_UNDEFINED || !p->width || !p->height || !host->cfg_int("force_transfer_src", 1)) return;
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (g_mv_copy.image && (g_mv_copy_w != p->width || g_mv_copy_h != p->height)) mv_copy_release();
+  if (!g_mv_copy.image) {
+    if (!host->alloc_image(p->width, p->height, VK_FORMAT_R16G16_SFLOAT,
+                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &g_mv_copy)) {
+      mv_copy_release();
+      return;
+    }
+    g_mv_copy_w = p->width, g_mv_copy_h = p->height;
+    host->log("gi: gi_mv_copy: motion vector copy %ux%u allocated", p->width, p->height);
+  }
+  const VkImageLayout game = p->color_layouts[0];
+  const VkPipelineStageFlags kXfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  image_layout(cmd, p->color_images[0], game, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kXfer);
+  // UNDEFINED: the whole image is overwritten (kAll also orders last frame's reads before this write).
+  image_layout(cmd, g_mv_copy.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kXfer);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {p->width, p->height, 1};
+  host->vk->CmdCopyImage(cmd, p->color_images[0], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_mv_copy.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+  image_layout(cmd, p->color_images[0], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, game, kXfer, kAll);
+  image_layout(cmd, g_mv_copy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kXfer, kAll);
+  g_mv_copy_frame = host->frame_index();
+}
+
 // Learns the layout the game's velocity pass leaves the motion vectors in.
-void gi_on_pass_end(VkCommandBuffer, const Bg3PassInfo* p) {
+void gi_on_pass_end(VkCommandBuffer cmd, const Bg3PassInfo* p) {
+  if (p->color_count == 1 && p->color_formats[0] == VK_FORMAT_R16G16_SFLOAT &&
+      p->first_fs_hash == bg3::gi_mv::kVelocityFs && host->cfg_int("gi_mv_copy", 0))
+    mv_copy_record(cmd, p);
   if (p->color_count != 1 || p->color_formats[0] != VK_FORMAT_R16G16_SFLOAT || !host->dlss_motion_vectors) return;
   VkImage im;
   VkImageView v;
@@ -4412,6 +4499,7 @@ void gi_on_frame(uint64_t) {
     std::fill_n(g_occ_frame, kOccRing, uint64_t(0));
     g_ms_sum = g_rt_ms_sum = 0; g_ms_count = g_rt_ms_count = 0;
     pass_timing_reset();
+    g_mv_stats = MvStats{};
     g_rt_frames_traced = g_rt_frames_stale = g_rt_frames_missing = 0;
     g_tr_ms[0].clear(); g_tr_ms[1].clear(); g_rf_ms.clear(); g_ls_ms.clear(); g_ls_join_ms.clear();
     std::fill_n(g_stats_sum, kStatsCounters, uint64_t(0)); g_stats_n = 0;
@@ -4443,6 +4531,7 @@ void gi_release() {
   bg3::omm::release_scene_consumer(static_cast<uint32_t*>(host->persist(bg3::omm::scene_capability_key,sizeof(uint32_t))));
   std::lock_guard<std::mutex> lock(g_mu);
   release_images();
+  mv_copy_release();
   lsl_release();
   g_lsl_ok = false;
   sunt_release();
@@ -4451,10 +4540,8 @@ void gi_release() {
                   &g_trace_rt, &g_ls, &g_ls_prep, &g_hair_fibre, &g_composite_fibre, &g_rf, &g_hair_fibre_spec, &g_rt_origin, &g_ls_match, &g_ls_full, &g_ls_ref, &g_ls_check, &g_ls_full_check, &g_ls_box, &g_ls_full_box, &g_ls_native_full, &g_ls_native_full_box,
                   &g_ls_k, &g_ls_box_k, &g_ls_full_k, &g_ls_full_box_k, &g_occ, &g_ls_full_box_occ,
                   &g_sun_resolve, &g_trace_rt_sharc, &g_rf_sharc, &g_sharc_resolve, &g_sharc_inject, &g_sharc_inject_lock,
-                  &g_sharc_debug, &g_sharc_roof}) {
-    for (const auto& [slot, variant] : p->variants) host->defer_destroy(BG3_DEFER_PIPELINE, (uint64_t)variant.pipeline);
-    *p = Pipe{};
-  }
+                  &g_sharc_debug, &g_sharc_roof})
+    retire_pipe(*p);
   host->defer_destroy(BG3_DEFER_QUERY_POOL, (uint64_t)g_rf_queries);
   g_rf_queries = VK_NULL_HANDLE;
   g_rf_ms.clear();

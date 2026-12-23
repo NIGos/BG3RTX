@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "dlss5.h"
 #include "perf_submit.h"
 #include "../common/submit_batch.h"
@@ -91,7 +92,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo*
   if (!link) return VK_ERROR_INITIALIZATION_FAILED;
 
   PFN_vkGetInstanceProcAddr next = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
-  link->u.pLayerInfo = link->u.pLayerInfo->pNext;
+  // The layers below advance this link too: a retry must start again from ours, or it skips them (a null link: crash).
+  auto* const next_link = link->u.pLayerInfo->pNext;
+  link->u.pLayerInfo = next_link;
   auto create = reinterpret_cast<PFN_vkCreateInstance>(next(VK_NULL_HANDLE, "vkCreateInstance"));
   // Streamline (fg>=2) is initialised here, before the game's instance exists,
   // and adds its instance extensions.
@@ -120,6 +123,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo*
   if (r != VK_SUCCESS && use_ci != &patched) {
     log("[layer] instance creation with VK_EXT_debug_utils failed (%d); retrying without", r);
     fault_instance_create_info(nullptr, nullptr, nullptr);   // off
+    link->u.pLayerInfo = next_link;
     r = create(&patched, alloc, out);
   }
   if (r != VK_SUCCESS) {
@@ -174,10 +178,13 @@ static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkA
   InstanceData* id = instance_of(instance);
   if (!id) return;
   fault_instance_destroyed(instance);
+  {
+    // Before the destroy: the key is read from the handle's memory, which is gone afterwards.
+    std::unique_lock<std::shared_mutex> lock(g_mu);
+    g_instances.erase(dkey(instance));
+  }
   id->DestroyInstance(instance, alloc);
   se_stop();   // the bridge reader thread must not outlive the layer DLL
-  std::unique_lock<std::shared_mutex> lock(g_mu);
-  g_instances.erase(dkey(instance));
   delete id;
 }
 
@@ -214,7 +221,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const 
   InstanceData* id = instance_of(phys);
   PFN_vkGetInstanceProcAddr gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
   PFN_vkGetDeviceProcAddr gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
-  link->u.pLayerInfo = link->u.pLayerInfo->pNext;
+  auto* const next_link = link->u.pLayerInfo->pNext;
 
   // Device-creation patches, chained: Track D's transform feedback first
   // (geo_capture=1 or rt=1), then hardware RT (rt=1: acceleration structures,
@@ -233,7 +240,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const 
   const VkDeviceCreateInfo* use_ci = aftermath_device_create_info(id, phys, fault_use, &am_ci);
   VkDeviceCreateInfo patched;
   SlDeviceScratch* sl_scratch = sl_device_pre(id, phys, use_ci, patched);
-  auto raw_create = reinterpret_cast<PFN_vkCreateDevice>(gipa(id ? id->instance : VK_NULL_HANDLE, "vkCreateDevice"));
+  auto down_create = reinterpret_cast<PFN_vkCreateDevice>(gipa(id ? id->instance : VK_NULL_HANDLE, "vkCreateDevice"));
+  // Every attempt starts from our link (see CreateInstance): the layers below advance it.
+  auto raw_create = [down_create,link,next_link](VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* callbacks,VkDevice* output) {
+    link->u.pLayerInfo = next_link;
+    return down_create(physical,info,callbacks,output);
+  };
   auto create = [raw_create,id](VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* callbacks,VkDevice* output) {
     return dlss5_create_device(id,raw_create,physical,info,callbacks,output);
   };
@@ -418,9 +430,11 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     life_device_destroyed(dd);
     g_core_started = false;
   }
+  void* const key = dkey(device);   // read before the destroy, which frees the handle's memory
   dd->vk.DestroyDevice(device, alloc);
   std::unique_lock<std::shared_mutex> lock(g_mu);
-  g_devices.erase(dkey(device));
+  auto it = g_devices.find(key);
+  if (it != g_devices.end() && it->second == dd) g_devices.erase(it);   // not a device created meanwhile
   if (g_main == dd) g_main = nullptr;
   delete dd;
 }
@@ -1080,8 +1094,8 @@ static void guard_check(const char* where, bool safe) {
     bool want = mode >= 2 || (mode == 1 && se);
     if (g_guard_logged[i] != p.first) {
       g_guard_logged[i] = p.first;
-      log("[compat] %s: our entry point is inline-patched (%zu bytes changed), jump %p -> detour %p in %ls%s; seen in %s",
-          kGuarded[i], p.changed, p.first, p.final, p.module.empty() ? L"(no module)" : p.module.c_str(),
+      log("[compat] %s: our entry point is inline-patched (%zu bytes changed), jump %p -> detour %p in %s%s; seen in %s",
+          kGuarded[i], p.changed, p.first, p.final, p.module.empty() ? "(no module)" : paths::utf8(p.module).c_str(),
           se ? " (BG3 Script Extender)" : "", where);
       if (!want) log("[compat] %s: left patched (se_unhook=%d)", kGuarded[i], mode);
       else if (!safe) log("[compat] %s: restoring at the next present", kGuarded[i]);
@@ -1089,8 +1103,8 @@ static void guard_check(const char* where, bool safe) {
     if (want && safe) {
       bool ok = guard::restore(g_guard[i], p);
       g_guard_logged[i] = nullptr;
-      log("[compat] %s: original bytes %s; the %ls hook is bypassed", kGuarded[i], ok ? "restored" : "NOT restored",
-          p.module.empty() ? L"foreign" : p.module.c_str());
+      log("[compat] %s: original bytes %s; the %s hook is bypassed", kGuarded[i], ok ? "restored" : "NOT restored",
+          p.module.empty() ? "foreign" : paths::utf8(p.module).c_str());
     }
   }
 }

@@ -23,7 +23,7 @@ Script Extender bridge when that runs. Hit materials and emissives come later.
 ## Build
 
 ```
-python -m tools.assets build --out data/assetdb          # 40 s on 16 cores
+python -m tools.assets build --out data/assetdb          # ~3 min (package hashing included)
 python -m tools.assets build --out data/assetdb --json   # + readable dumps (45 MB)
 python -m unittest discover -s tools/assets/tests -t .   # 28 tests (3 read the install)
 bin\assetdb_test.exe                                     # the layer's loader on the built DB
@@ -38,6 +38,9 @@ bin\assetdb_test.exe                                     # the layer's loader on
   folder.
 - **Parallel steps.** SPIR-V hashing and the `.lsfx` scan use one process per core
   (`--jobs`).
+- **Dangling references.** The game's own data has 1156 trigger links and 237 lighting/atmosphere presets
+  that do not resolve (Hotfix 11). The build counts them in the manifest (`stats.references`); the runtime
+  sees NONE. It fails only if a preset is missing while a preset bank could not be read.
 - **Smaller builds.** `--no-effects` skips the effect lights. `--no-names` drops names and
   probe paths: 6.9 MB instead of 8.0 MB.
 - **Honour mode.** Its level additions are skipped unless `--honour` is given.
@@ -280,8 +283,9 @@ The level is found in two ways:
    all 19,572 lights. The voters are the b25 point and spot lights plus the b29 projectors
    at their near-face anchor.
    - A level with at least 3 votes, and more votes than the current one, replaces it.
-   - While no level is set, a level that is the only one voted for is accepted. Positions
-     match to float precision, so one exact match is strong evidence.
+   - While no level is set, a level that is the only one voted for is accepted: one match is strong evidence.
+     26 of the 19572 database lights are shared by two levels, and a random position near lights matches one
+     about 12 times in a million. A stricter minimum would lose Dialogue1 (1 match of 24 voters in all its logs).
    - This catches a level change and a wrong hint.
    - It runs only with `assetdb_join=1` (the diagnostic join, below) or `assetdb_level_vote=1`
      (the vote alone, `vote_check`, no CSV; every `assetdb_join_interval` presents; live: turned on it
@@ -297,10 +301,14 @@ The level is found in two ways:
      accepts it as a regression fix (the consumers were qualified with the level known). Liveness row
      `level_known` (covers the key), with `roof_volumes`, `sun_replace_active`, `sun_resolve`, `ls_per_light_data`.
    - Fail closed (hunt2_lifecycle 2, 2026-11-23): a stale level would trust the sun with no roof volumes around
-     the new camera (an interior sun leak). A check with at least 3 voters and none for the current level, and
+     the new camera (an interior sun leak). A check with at least 3 froxel-listed voters and none for the current level, and
      nothing better that qualifies, clears the level (`assetdb_vote` `clear`). A level load (a new G-buffer
      depth image) drops a copy recorded before it and re-runs the vote 30 presents later; that vote clears the
      current level on any lack of evidence for it, an empty voter list included. In play, no voters change nothing.
+     Projector slots that no froxel lists can support a level but do not count against one (they hold stale
+     records: 59 of 62 voters in S8). With fewer than 3 listed voters, a match for another level alone also clears
+     the current one. After a clear in play the vote re-runs at the after-load pace (branch h3-lights).
+     The vote line ends with the present thread's CPU time; it is also printed every 16th vote.
      While no level is current after a load, the vote re-runs every 30 presents for up to 10 tries (300 presents,
      about 10 s at a loading screen's 30 fps), then every `assetdb_join_interval` (2026-11-24: the release smoke
      left the level unknown ~25 s after each load). The liveness row `level_known` now asks for a game level line

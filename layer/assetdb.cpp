@@ -15,6 +15,7 @@
 //      change after a load (or a wrong hint) is picked up.
 #include "assetdb.h"
 #include "sebridge.h"
+#include "../common/path_encoding.h"
 
 #include <shellapi.h>  // CommandLineToArgvW
 #pragma comment(lib, "shell32.lib")
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -218,8 +220,8 @@ static std::string main_checkout(const std::string& root) {
 const char* g_db_source = "?";   // logged with the load ("[assetdb] loaded ... (source)")
 
 std::string db_path() {
-  char env[MAX_PATH] = {};
-  if (GetEnvironmentVariableA("BG3RTX_ASSETDB", env, MAX_PATH)) {
+  const std::string env = paths::env_path("BG3RTX_ASSETDB", 48, log);
+  if (!env.empty()) {
     g_db_source = "BG3RTX_ASSETDB";
     return env;
   }
@@ -444,6 +446,18 @@ bool inside_trigger(const Db& d, const RTrig& t, const float p[3]) {
   return in;
 }
 
+// Volume of a trigger in m^3: the smallest one that contains a point wins among nested triggers of any shape.
+float trigger_volume(const Db& d, const RTrig& t) {
+  const float s = t.scale > 1e-6f ? t.scale : 1.0f, s3 = s * s * s;
+  if (t.shape == 2) return t.extents[0] * t.extents[1] * t.extents[2] * s3;
+  if (t.shape == 1) return 4.18879f * t.radius * t.radius * t.radius * s3;
+  float a = 0;   // prism: twice the signed polygon area
+  const float* P = d.tpts.p + 2 * t.first_point;
+  for (uint32_t i = 0, j = t.point_count - 1; i < t.point_count; j = i++)
+    a += P[2 * j] * P[2 * i + 1] - P[2 * i] * P[2 * j + 1];
+  return 0.5f * std::fabs(a) * t.height * s3;
+}
+
 // ---- API ----
 
 bool api_available() { return db() != nullptr; }
@@ -604,7 +618,7 @@ uint32_t api_room_at(const float pos[3], Bg3RoomInfo* out) {
         const RTrig& t = d->trigs[i];
         if (!inside_trigger(*d, t, pos)) continue;
         // smallest containing volume wins for nested lighting/atmosphere triggers
-        float vol = t.shape == 2 ? t.extents[0] * t.extents[1] * t.extents[2] : t.height + t.radius;
+        const float vol = trigger_volume(*d, t);
         switch (t.kind) {
           case KIND_ROOM:
             r.flags |= BG3_ROOM_INSIDE;
@@ -871,7 +885,7 @@ bool api_se_environment(const float pos[3], const char** atmosphere, const char*
         const RTrig& t = d->trigs[i];
         int k = t.kind == KIND_ATMOSPHERE ? 0 : t.kind == KIND_LIGHTING ? 1 : -1;
         if (k < 0 || !inside_trigger(*d, t, pos)) continue;
-        float v = t.shape == 2 ? t.extents[0] * t.extents[1] * t.extents[2] : t.height + t.radius;
+        const float v = trigger_volume(*d, t);
         if (v < vol[k]) {
           vol[k] = v;
           best[k] = int(i);
@@ -1103,6 +1117,10 @@ PFN_vkCmdCopyBuffer g_copy = nullptr;
 VkBuffer g_rb = VK_NULL_HANDLE;
 VkDeviceMemory g_rb_mem = VK_NULL_HANDLE;
 uint8_t* g_rb_map = nullptr;
+DeviceData* g_rb_dd = nullptr;
+// Set when the memory is cached but not coherent: the sentinel write is flushed, the copy invalidated before the read.
+PFN_vkFlushMappedMemoryRanges g_rb_flush = nullptr;
+PFN_vkInvalidateMappedMemoryRanges g_rb_invalidate = nullptr;
 constexpr VkDeviceSize kRbSize = 12ull << 20;
 // Regions of the readback buffer
 constexpr VkDeviceSize kOffCam = 0, kOffScale = 256, kOffLights = 512, kOffProj = kOffLights + (1 << 20),
@@ -1136,13 +1154,66 @@ bool readback_ready(DeviceData* dd) {
   if (g_rb) return true;
   if (!g_copy) g_copy = reinterpret_cast<PFN_vkCmdCopyBuffer>(dd->gdpa(dd->device, "vkCmdCopyBuffer"));
   if (!g_copy) return false;
-  void* m = nullptr;
-  if (!alloc_host_buffer(kRbSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &g_rb, &g_rb_mem, &m)) {
+  auto failed = [&] {
+    if (g_rb) dd->vk.DestroyBuffer(dd->device, g_rb, nullptr);
+    if (g_rb_mem) dd->vk.FreeMemory(dd->device, g_rb_mem, nullptr);
+    g_rb = VK_NULL_HANDLE;
+    g_rb_mem = VK_NULL_HANDLE;
     log("[assetdb] join: readback buffer allocation failed");
     return false;
+  };
+  VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bci.size = kRbSize;
+  bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  if (dd->vk.CreateBuffer(dd->device, &bci, nullptr, &g_rb) != VK_SUCCESS) return failed();
+  VkMemoryRequirements req{};
+  dd->vk.GetBufferMemoryRequirements(dd->device, g_rb, &req);
+  // Cached memory: the vote reads the copy with small loads on the present thread, and uncached (write-combined)
+  // memory, the first host-visible type on NVIDIA, makes each of them a bus read.
+  constexpr VkMemoryPropertyFlags kVisible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                  kCached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT, kCoherent = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  g_rb_flush = nullptr;
+  g_rb_invalidate = nullptr;
+  const char* kind = "cached";
+  uint32_t type = find_memory_type(dd, req.memoryTypeBits, kVisible | kCached | kCoherent);
+  if (type == UINT32_MAX) {
+    type = find_memory_type(dd, req.memoryTypeBits, kVisible | kCached);
+    if (type != UINT32_MAX) {
+      g_rb_flush = reinterpret_cast<PFN_vkFlushMappedMemoryRanges>(dd->gdpa(dd->device, "vkFlushMappedMemoryRanges"));
+      g_rb_invalidate =
+          reinterpret_cast<PFN_vkInvalidateMappedMemoryRanges>(dd->gdpa(dd->device, "vkInvalidateMappedMemoryRanges"));
+      kind = "cached, not coherent";
+      if (!g_rb_flush || !g_rb_invalidate) type = UINT32_MAX;
+    }
   }
+  if (type == UINT32_MAX) {
+    g_rb_flush = nullptr;
+    g_rb_invalidate = nullptr;
+    type = find_memory_type(dd, req.memoryTypeBits, kVisible | kCoherent);
+    kind = "uncached";
+  }
+  VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  mai.allocationSize = req.size;
+  mai.memoryTypeIndex = type;
+  void* m = nullptr;
+  if (type == UINT32_MAX || dd->vk.AllocateMemory(dd->device, &mai, nullptr, &g_rb_mem) != VK_SUCCESS ||
+      dd->vk.BindBufferMemory(dd->device, g_rb, g_rb_mem, 0) != VK_SUCCESS ||
+      dd->vk.MapMemory(dd->device, g_rb_mem, 0, VK_WHOLE_SIZE, 0, &m) != VK_SUCCESS)
+    return failed();
   g_rb_map = static_cast<uint8_t*>(m);
+  g_rb_dd = dd;
+  log("[assetdb] light-list readback: %.0f MB, memory type %u (%s)", double(kRbSize) / (1 << 20), type, kind);
   return true;
+}
+
+// Whole-allocation flush/invalidate; nothing to do on coherent memory.
+template <class F>
+void sync_readback(F fn) {
+  if (!fn) return;
+  VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+  r.memory = g_rb_mem;
+  r.size = VK_WHOLE_SIZE;
+  fn(g_rb_dd->device, 1, &r);
 }
 
 }  // namespace
@@ -1185,6 +1256,7 @@ void assetdb_dispatch_pre(VkCommandBuffer cmd) {
   }
   g_assetdb_armed = false;
   memset(g_rb_map, 0xFF, 512);  // sentinel: the copy must overwrite it
+  sync_readback(g_rb_flush);
   VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT;
   mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -1284,7 +1356,7 @@ void build_vote_grid(const Db& d) {
 template <class P>
 uint32_t nearest(const Db& d, const Grid& g, const float p[3], float tol, float* out_d, P pred) {
   uint32_t best = kNone;
-  float bd = tol * tol;
+  float bd = 1e30f;
   int x0 = g.c(p[0] - tol), x1 = g.c(p[0] + tol), y0 = g.c(p[1] - tol), y1 = g.c(p[1] + tol), z0 = g.c(p[2] - tol),
       z1 = g.c(p[2] + tol);
   for (int x = x0; x <= x1; ++x)
@@ -1295,7 +1367,7 @@ uint32_t nearest(const Db& d, const Grid& g, const float p[3], float tol, float*
         for (uint32_t i : it->second) {
           float q = dist2(p, d.lights[i].pos);
           float slack = d.lights[i].move_amount;
-          if (q <= bd + slack * slack && pred(i)) {
+          if (q <= tol * tol + slack * slack && q < bd && pred(i)) {
             bd = q;
             best = i;
           }
@@ -1337,9 +1409,11 @@ struct LightCopy {
   std::vector<uint8_t> ref, pref;
   std::vector<RtLight> rt;
   std::vector<std::array<float, 3>> voters;
+  uint32_t listed = 0;   // voters of froxel-listed slots: the others can support a level, never speak against one
 };
 bool read_copy(const Pending& p, LightCopy& c, const char* who) {
   const uint8_t* rb = g_rb_map;
+  sync_readback(g_rb_invalidate);
   uint32_t sentinel;
   memcpy(&sentinel, rb + kOffCam + 208, 4);
   if (sentinel == 0xFFFFFFFFu) {
@@ -1397,7 +1471,7 @@ bool read_copy(const Pending& p, LightCopy& c, const char* who) {
   std::vector<std::array<float, 3>>& voters = c.voters;
   const bool any_listed = n_ref_total(ref) > 0;
   for (const RtLight& L : rt)
-    if (!any_listed || L.referenced) voters.push_back({L.w[0], L.w[1], L.w[2]});
+    if (!any_listed || L.referenced) voters.push_back({L.w[0], L.w[1], L.w[2]}), c.listed += L.referenced;
   const bool any_plisted = n_ref_total(pref) > 0;
   for (uint32_t i = 0; i < pslots; ++i) {
     if (any_plisted && !pref[i]) continue;
@@ -1411,6 +1485,7 @@ bool read_copy(const Pending& p, LightCopy& c, const char* who) {
     std::array<float, 3> w;
     for (int r = 0; r < 3; ++r) w[r] = inv[r][0] * qv[0] + inv[r][1] * qv[1] + inv[r][2] * qv[2] + cam[r];
     voters.push_back(w);
+    c.listed += pref[i];
   }
   return true;
 }
@@ -1432,7 +1507,7 @@ void join_check(Db& d, const Pending& p) {
     std::shared_lock<std::shared_mutex> lock(g_level_mu);
     cur = g_level;
   }
-  const LevelVote lv_vote = assetdb_vote(voters.data(), voters.size(), cur, tol, g_after_load);
+  const LevelVote lv_vote = assetdb_vote(voters.data(), voters.size(), cur, tol, g_after_load, c.listed);
   g_after_load = false;
   const uint32_t bv = lv_vote.best_votes, cur_votes = lv_vote.cur_votes;
   if (lv_vote.change) set_level(lv_vote.best, "lights");
@@ -1673,11 +1748,17 @@ void join_check(Db& d, const Pending& p) {
 }
 
 // The lean level vote (assetdb_level_vote=1, without assetdb_join): the copy's voters only, no CSV, no matching
-// statistics. One line per level change, and while no level is known the first 4 checks and every 16th.
+// statistics. One line per level change, every 16th check, and while no level is known the first 4 checks. The line
+// ends with the present thread's CPU time: this vote, its copy read, and the worst vote since the last line.
 uint32_t g_vote_checks = 0;
+double g_vote_worst_ms = 0;
 void vote_check(const Pending& p) {
+  using Clock = std::chrono::steady_clock;
+  auto ms_since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+  const Clock::time_point t0 = Clock::now();
   LightCopy c;
   if (!read_copy(p, c, "level vote")) return;
+  const double read_ms = ms_since(t0);
   int cur;
   {
     std::shared_lock<std::shared_mutex> lock(g_level_mu);
@@ -1685,19 +1766,27 @@ void vote_check(const Pending& p) {
   }
   const bool after_load = g_after_load;
   g_after_load = false;
-  const LevelVote v = assetdb_vote(c.voters.data(), c.voters.size(), cur, cfg_float("assetdb_join_tol", 0.05f), after_load);
+  const LevelVote v = assetdb_vote(c.voters.data(), c.voters.size(), cur, cfg_float("assetdb_join_tol", 0.05f),
+                                   after_load, c.listed);
   if (v.change) set_level(v.best, "lights");
-  else if (v.clear) clear_level(after_load ? "vote after a level load: no voter matches the current level"
-                                           : "vote: no voter matches the current level");
+  else if (v.clear) {
+    clear_level(after_load ? "vote after a level load: no voter matches the current level"
+                           : "vote: no voter matches the current level");
+    if (!after_load) g_settle_tries = kLoadSettleTries;   // look for the right level at the after-load pace
+  }
   ++g_vote_checks;
-  if (v.change || v.clear || after_load || (cur < 0 && (g_vote_checks <= 4 || g_vote_checks % 16 == 0))) {
+  const double ms = ms_since(t0);
+  g_vote_worst_ms = std::max(g_vote_worst_ms, ms);
+  if (v.change || v.clear || after_load || g_vote_checks % 16 == 0 || (cur < 0 && g_vote_checks <= 4)) {
     const Db& d = *g_db;
     log("[assetdb] level vote #%u frame %llu: %zu voters (%zu runtime lights, %u froxel-listed), best %s with %u votes "
-        "(%u levels voted for), current %s (%u votes)%s: %s",
+        "(%u levels voted for), current %s (%u votes)%s: %s; %u voters listed; CPU %.2f ms (copy "
+        "read %.2f), worst since the last line %.2f ms",
         g_vote_checks, (unsigned long long)p.frame, c.voters.size(), c.rt.size(), n_ref_total(c.ref),
         v.best >= 0 ? d.str(d.levels[v.best].name) : "none", v.best_votes, v.levels,
         cur >= 0 ? d.str(d.levels[cur].name) : "none", v.cur_votes, after_load ? ", after a level load" : "",
-        v.change ? "switched" : v.clear ? "cleared" : "kept");
+        v.change ? "switched" : v.clear ? "cleared" : "kept", c.listed, ms, read_ms, g_vote_worst_ms);
+    g_vote_worst_ms = 0;
   }
 }
 
@@ -1712,7 +1801,8 @@ void clear_level(const char* why) {
 
 }  // namespace
 
-LevelVote assetdb_vote(const std::array<float, 3>* voters, size_t n, int current, float tol, bool after_load) {
+LevelVote assetdb_vote(const std::array<float, 3>* voters, size_t n, int current, float tol, bool after_load,
+                       size_t listed) {
   LevelVote r;
   Db* d = db();
   if (!d) return r;
@@ -1743,14 +1833,18 @@ LevelVote assetdb_vote(const std::array<float, 3>* voters, size_t n, int current
     if (c > r.best_votes || (c == r.best_votes && lv < r.best)) r.best = lv, r.best_votes = c;
   r.levels = uint32_t(votes.size());
   r.cur_votes = current >= 0 && votes.count(current) ? votes[current] : 0;
-  // Switch on 3 votes; with no level yet, a level that is the only one voted for is enough
-  // (positions match to float precision, so one exact match is strong evidence).
+  // A match for one level only is strong evidence: 26 of the 19572 database lights are shared by two levels, and a
+  // random position near lights matches one about 12 times in a million (docs/ASSET_DB.md "Level detection").
+  const bool strong = votes.size() == 1;
+  // Switch on 3 votes; with no level yet, strong evidence is enough (Dialogue1: 1 match of 24 voters).
   r.change = r.best >= 0 && r.best != current && r.best_votes > r.cur_votes &&
-             (r.best_votes >= 3 || (current < 0 && votes.size() == 1));
-  // Fail closed (hunt2_lifecycle 2): no voter matches the current level and nothing better qualifies. With 3 voters or
-  // more the check saw enough of the scene; right after a level load any evidence against the old level clears it,
-  // no evidence (no voter) included.
-  r.clear = !r.change && current >= 0 && r.cur_votes == 0 && (n >= 3 || after_load);
+             (r.best_votes >= 3 || (current < 0 && strong));
+  // Fail closed (hunt2_lifecycle 2): no voter matches the current level and nothing better qualifies. With 3
+  // froxel-listed voters or more the check saw enough of the scene (unlisted slots hold stale records: they do not
+  // count), and so does a match for another level alone with fewer; right after a level load any evidence against the
+  // old level clears it, no evidence (no voter) included.
+  r.clear = !r.change && current >= 0 && r.cur_votes == 0 &&
+            (std::min(n, listed) >= 3 || strong || after_load);
   return r;
 }
 
@@ -1860,12 +1954,14 @@ void assetdb_device_destroyed() {
   std::lock_guard<std::mutex> lock(g_join_mu);
   g_assetdb_armed = false;
   g_assetdb_counting = false;
+  g_pending = Pending{};   // its copy goes with the buffer
   if (g_rb) {
     defer_destroy(BG3_DEFER_BUFFER, uint64_t(g_rb));
     defer_destroy(BG3_DEFER_MEMORY, uint64_t(g_rb_mem));
     g_rb = VK_NULL_HANDLE;
     g_rb_mem = VK_NULL_HANDLE;
     g_rb_map = nullptr;
+    g_rb_dd = nullptr;
   }
 }
 

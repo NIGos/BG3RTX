@@ -4,11 +4,11 @@ Lighting
 - Sun shadows under roofs, far bounce light and per-light data work again (Medium, High and Ultra): since game Patch 8 BG3RTX no longer recognised the level. It now recognises it from the game's lights, also right after a load (about 0.2 ms).
 
 Fixes
-- Play on a fresh install saves the shown preset again (High and Ultra had run without opacity micromaps and cutout masks).
+- Play on a fresh install saves the shown preset again.
 - The launcher asks for a restart when Hair shadows or Detailed logging are turned on while playing.
-- 17 of the 71 cutout masks, rejected at every start, now load (about 36 MB more video memory).
 
 Known
+- Correction to 0.9.6: opacity micromaps (a foliage shadow speed-up in High and Ultra) are not active in the downloads. They need masks made from game textures, which are not included. Foliage shadows work, without the speed-up.
 - Tested only on an RTX 5090 with driver 621.01.
 - Everything else as in 0.9.6-beta (see its changelog).
 

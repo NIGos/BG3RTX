@@ -778,7 +778,16 @@ def summarize(res):
         parts.append(f"review {c['detector']}{eff} {c['score']}{lim}")
     passes = [c["detector"] for c in res["checks"] if c["pass"]]
     tail = f" | ok: {', '.join(sorted(set(passes) - set(by)))}" if passes else ""
+    # A PASS says what it did not check: "warp not evaluated: no usable RR matrices" alone in the HTML was read as a pass.
+    missing = [n for n in res.get("notes", []) if any(w in n for w in ("not evaluated", "missing", "no debug", "needs 2+", "did not run"))]
+    tail += f" | NOT EVALUATED: {'; '.join(missing)}" if missing else ""
     return f"{res['scene']} {res['save']}: {head}" + (" - " + " | ".join(parts) if parts else "") + tail
+
+
+def passed(results):
+    """Every scene analysed, valid and without a failed gate (the exit code of `python -m scripts.qa`)."""
+    return bool(results) and all(r.get("run_ok") and not r.get("invalid") and not r.get("error")
+                                 and all(c["pass"] or not c.get("gate", True) for c in r.get("checks", [])) for r in results)
 
 
 # ---------------------------------------------------------------- report
@@ -859,3 +868,4 @@ def analyze_all(dirs, out: Path, keep_raw=False):
     write_report(results, out, wall)
     (out / "summary.json").write_text(json.dumps([{"scene": r["scene"], "summary": r.get("summary", "RUN INCOMPLETE")} for r in results], indent=1))
     print(f"report: {out / 'report.html'} ({wall:.0f} s analysis)")
+    return passed(results)

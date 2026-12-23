@@ -614,12 +614,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m, const VkAllocationCallbacks* a) {
-  device_of(device)->vk.DestroyShaderModule(device, m, a);
+  // Every record goes before the driver's destroy: see DestroyImage.
   geo_forget_module(m);
   hair_primary_forget_module(m);
-  std::unique_lock<std::shared_mutex> lock(tracker().mu);
-  tracker().modules.erase(m);
-  tracker().module_validation.erase(m);
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);
+    tracker().modules.erase(m);
+    tracker().module_validation.erase(m);
+  }
+  device_of(device)->vk.DestroyShaderModule(device, m, a);
 }
 
 // Stage hash from the module, or from SPIR-V chained inline (maintenance5 /
@@ -705,12 +708,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, Vk
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks* a) {
-  device_of(device)->vk.DestroyPipeline(device, p, a);
+  // Every record goes before the driver's destroy: see DestroyImage.
   geo_forget_pipeline(p);
   water_forget_pipeline(p);
   hair_primary_forget_pipeline(p);
-  std::unique_lock<std::shared_mutex> lock(tracker().mu);
-  tracker().pipelines.erase(p);
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);
+    tracker().pipelines.erase(p);
+  }
+  device_of(device)->vk.DestroyPipeline(device, p, a);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateInfo* ci,
@@ -848,9 +854,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device, const V
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device, VkFramebuffer fb, const VkAllocationCallbacks* a) {
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);   // before the destroy: see DestroyImage
+    tracker().framebuffers.erase(fb);
+  }
   device_of(device)->vk.DestroyFramebuffer(device, fb, a);
-  std::unique_lock<std::shared_mutex> lock(tracker().mu);
-  tracker().framebuffers.erase(fb);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* ci,
@@ -900,9 +908,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice device, const V
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device, VkRenderPass rp, const VkAllocationCallbacks* a) {
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);   // before the destroy: see DestroyImage
+    tracker().render_passes.erase(rp);
+  }
   device_of(device)->vk.DestroyRenderPass(device, rp, a);
-  std::unique_lock<std::shared_mutex> lock(tracker().mu);
-  tracker().render_passes.erase(rp);
 }
 
 static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t wc, const VkWriteDescriptorSet* w,
@@ -967,9 +977,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate(VkDevice de
 
 static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorUpdateTemplate(VkDevice device, VkDescriptorUpdateTemplate t,
                                                                   const VkAllocationCallbacks* a) {
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);   // before the destroy: see DestroyImage
+    tracker().templates.erase(t);
+  }
   device_of(device)->vk.DestroyDescriptorUpdateTemplate(device, t, a);
-  std::unique_lock<std::shared_mutex> lock(tracker().mu);
-  tracker().templates.erase(t);
 }
 
 static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice device, VkDescriptorSet set,
@@ -981,7 +993,11 @@ static VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate(VkDevice devic
 
 // Swapchain images are not created through vkCreateImage; register them here.
 static std::mutex g_sc_mu;
-static std::unordered_map<VkSwapchainKHR, VkSwapchainCreateInfoKHR> g_swapchains;
+struct SwapchainRec {
+  VkSwapchainCreateInfoKHR ci{};
+  std::vector<VkImage> images;   // recorded by GetSwapchainImagesKHR, not by CreateImage
+};
+static std::unordered_map<VkSwapchainKHR, SwapchainRec> g_swapchains;
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* ci,
                                                          const VkAllocationCallbacks* alloc, VkSwapchainKHR* out) {
@@ -999,7 +1015,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const 
         ci->imageExtent.height, ci->imageFormat, ci->imageColorSpace, ci->minImageCount, ci->presentMode,
         ci->imageUsage);
     std::lock_guard<std::mutex> lock(g_sc_mu);
-    g_swapchains[*out] = *ci;
+    g_swapchains[*out] = {*ci, {}};
   }
   return r;
 }
@@ -1014,8 +1030,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkS
     {
       std::lock_guard<std::mutex> lock(g_sc_mu);
       auto it = g_swapchains.find(sc);
-      if (it != g_swapchains.end()) sci = it->second;
+      if (it != g_swapchains.end()) sci = it->second.ci;
     }
+    std::vector<VkImage> made;
     std::unique_lock<std::shared_mutex> lock(tracker().mu);
     for (uint32_t i = 0; i < *count; ++i) {
       auto known = tracker().images.find(images[i]);
@@ -1035,15 +1052,33 @@ static VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkS
       rec.ci.samples = VK_SAMPLE_COUNT_1_BIT;
       rec.ci.usage = sci.imageUsage;
       tracker().images[images[i]] = rec;
+      made.push_back(images[i]);
     }
+    lock.unlock();
+    std::lock_guard<std::mutex> sc_lock(g_sc_mu);
+    auto it = g_swapchains.find(sc);
+    if (it != g_swapchains.end()) it->second.images.insert(it->second.images.end(), made.begin(), made.end());
   }
   return r;
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR sc, const VkAllocationCallbacks* a) {
+  // The records go before the destroy (see DestroyImage), the images' too: a swapchain created after a resize may get
+  // the same VkImage handles and would keep the old size and format.
+  std::vector<VkImage> images;
+  {
+    std::lock_guard<std::mutex> lock(g_sc_mu);
+    auto it = g_swapchains.find(sc);
+    if (it != g_swapchains.end()) {
+      images = std::move(it->second.images);
+      g_swapchains.erase(it);
+    }
+  }
+  {
+    std::unique_lock<std::shared_mutex> lock(tracker().mu);
+    for (VkImage img : images) tracker().images.erase(img);
+  }
   if (!sl_destroy_swapchain(device, sc, a)) device_of(device)->vk.DestroySwapchainKHR(device, sc, a);
-  std::lock_guard<std::mutex> lock(g_sc_mu);
-  g_swapchains.erase(sc);
 }
 
 // ---- host-visible memory, so uniform buffers can be read on the CPU ----

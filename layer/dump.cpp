@@ -5,6 +5,7 @@
 // per-channel statistics, so a pass's contents can be judged without a
 // screenshot or a graphics debugger.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "../common/pan_epoch.h"
 #include "../common/water_compose.h"
 #include "omm_sampler.h"
@@ -330,7 +331,7 @@ bool write_png(const std::wstring& path, uint32_t w, uint32_t h, const std::vect
 bool write_png_rgb(const std::string& path, uint32_t w, uint32_t h, const std::vector<uint8_t>& rgb) {
   // COM may not be initialised on Streamline's present thread.
   HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  bool ok = write_png(std::wstring(path.begin(), path.end()), w, h, rgb);
+  bool ok = write_png(paths::wide(path), w, h, rgb);
   if (SUCCEEDED(hr)) CoUninitialize();
   return ok;
 }
@@ -431,7 +432,7 @@ static std::string process(const Dump& d, const uint8_t* data, const std::string
   snprintf(base, sizeof base, "d%u_p%u_%s%u_i%u_%s", d.id, d.ordinal, d.depth ? "depth" : "c", d.depth ? 0 : d.slot,
            d.image_id, format_name(d.format).c_str());
   std::string png = std::string(base) + ".png";
-  std::wstring wdir(dir.begin(), dir.end());
+  const std::wstring wdir = paths::wide(dir);
   write_png(wdir + L"\\" + std::wstring(png.begin(), png.end()), ow, oh, rgb);
   // dump_raw=1: full-resolution float32 RGBA (no header; w, h in dumps.json) for
   // the images A/B comparisons need: our own fake passes (RR guides, rr_post

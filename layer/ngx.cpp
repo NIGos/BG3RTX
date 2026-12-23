@@ -17,6 +17,7 @@
 // rr is read on every evaluate, so it switches without a restart; the first
 // evaluate after a switch carries Reset=1.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include <algorithm>
 #include "dlss5.h"
 #include "../common/shader_variant.h"
@@ -405,10 +406,10 @@ static void log_dlssd_module() {
     UINT len = 0;
     if (size && GetFileVersionInfoW(me.szExePath, 0, size, buf.data()) &&
         VerQueryValueW(buf.data(), L"\\", reinterpret_cast<void**>(&fi), &len) && fi)
-      log("[ngx] RR snippet loaded: %ls, version %u.%u.%u.%u", me.szExePath, HIWORD(fi->dwFileVersionMS),
+      log("[ngx] RR snippet loaded: %s, version %u.%u.%u.%u", paths::utf8(me.szExePath).c_str(), HIWORD(fi->dwFileVersionMS),
           LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS), LOWORD(fi->dwFileVersionLS));
     else
-      log("[ngx] RR snippet loaded: %ls (no version resource)", me.szExePath);
+      log("[ngx] RR snippet loaded: %s (no version resource)", paths::utf8(me.szExePath).c_str());
   }
   CloseHandle(snap);
   if (!found) log("[ngx] RR snippet: no nvngx_dlssd module found in the process");
@@ -1692,6 +1693,9 @@ static NVSDK_NGX_Result Detour_Eval(VkCommandBuffer cmd, const NVSDK_NGX_Handle*
       g_mv_scale[1] = sy;
     }
   }
+  int game_reset = 0;
+  if (get_i(p, NVSDK_NGX_Parameter_Reset, game_reset) && game_reset)
+    if (CmdState* cs = cmd_state(cmd)) cs->sl_game_reset = true;   // fg_game_reset
   if (!g_logged_eval_contract) {
     g_logged_eval_contract = true;
     log_eval(*f, p);
@@ -1757,14 +1761,13 @@ static const NVSDK_NGX_FeatureCommonInfo* nr_paths(const NVSDK_NGX_FeatureCommon
   static std::mutex mu;static std::vector<std::unique_ptr<NrInitPaths>> retained;
   if(original && original->PathListInfo.Length>=128){log("[dlss5] NGX Init path list too large to augment; forwarded unchanged");return original;}
   auto entry=std::make_unique<NrInitPaths>();if(original)entry->info=*original;
-  const std::string staged=bin_dir()+"/sl";int size=MultiByteToWideChar(CP_UTF8,0,staged.c_str(),-1,nullptr,0);
-  if(size<=0)return original;std::wstring path(size,L'\0');MultiByteToWideChar(CP_UTF8,0,staged.c_str(),-1,path.data(),size);path.resize(size-1);
+  const std::wstring path=paths::wide(bin_dir()+"/sl");
   entry->storage.push_back(path);
   if(original && original->PathListInfo.Path && original->PathListInfo.Length<128)
     for(unsigned i=0;i<original->PathListInfo.Length;++i)if(original->PathListInfo.Path[i])entry->storage.emplace_back(original->PathListInfo.Path[i]);
   for(auto& value:entry->storage)entry->paths.push_back(value.c_str());
   entry->info.PathListInfo.Path=entry->paths.data();entry->info.PathListInfo.Length=unsigned(entry->paths.size());
-  log("[dlss5] existing NGX Init search path first: %ls (owner and logging unchanged)",path.c_str());
+  log("[dlss5] existing NGX Init search path first: %s (owner and logging unchanged)",paths::utf8(path).c_str());
   const auto* result=&entry->info;std::lock_guard<std::mutex> lock(mu);retained.push_back(std::move(entry));return result;
 }
 static NVSDK_NGX_Result nr_init(unsigned long long app,const wchar_t* data,VkInstance instance,VkPhysicalDevice physical,VkDevice dev,unsigned version){
@@ -1858,7 +1861,7 @@ static VOID CALLBACK on_dll(ULONG reason, const DllNotificationData* data, PVOID
   if (reason != 1 || !data || !data->BaseDllName || !data->BaseDllName->Buffer) return;
   const UnicodeStr* n = data->BaseDllName;
   std::wstring name(n->Buffer, n->Length / sizeof(wchar_t));
-  if (cfg_int("ngx_log_dlls", 0)) log("[ngx] dll loaded: %ls", name.c_str());
+  if (cfg_int("ngx_log_dlls", 0)) log("[ngx] dll loaded: %s", paths::utf8(name).c_str());
   if (_wcsicmp(name.c_str(), L"_nvngx.dll") == 0) hook_module(static_cast<HMODULE>(data->DllBase));
 }
 

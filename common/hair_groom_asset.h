@@ -168,7 +168,7 @@ inline bool parse_lod(const uint8_t* bytes, uint64_t size, uint64_t& at, uint32_
     for (uint64_t i = 0; i < s; ++i) {
       uint32_t v;
       std::memcpy(&v, lod.segment + i, 4);
-      if (v + 1 >= p) return false;
+      if (v >= p - 1) return false;   // p >= 2; v + 1 would wrap at 0xFFFFFFFF
       // A zero-length segment (both points on the same triangle at the same barycentrics coincide in every pose) has
       // no tangent: malformed (review 2026-11-08 item 17; 0 in a 60-file sample of the shipped grooms, 61 M segments).
       uint32_t t0, t1;

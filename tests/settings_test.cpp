@@ -330,6 +330,21 @@ static void test_dependencies_and_caps() {
   CHECK(nv_series(g3060) == 30);
   CHECK(nv_series(a6000) == 30);   // by device id
   CHECK(nv_series(g1660) == 0);
+  // The id decides, not the name: workstation names count differently from GeForce names.
+  auto named = [](unsigned id, const char* name) { return Gpu{0x10DE, id, name, true, true}; };
+  for (auto& [id, name] : {std::pair<unsigned, const char*>{0x1EB1, "Quadro RTX 4000"}, {0x1EB0, "Quadro RTX 5000"},
+                           {0x1E30, "Quadro RTX 6000"}, {0x1E78, "Quadro RTX 8000"}, {0u, "Quadro RTX 5000"}}) {
+    CHECK(nv_series(named(id, name)) == 20);
+    CHECK(!(gpu_caps(named(id, name)) & kCapFg));
+    for (int p = 0; p < kPresetCount; ++p) CHECK(preset_values_for(p, gpu_caps(named(id, name)))[knob_index("frame_generation")] == 0);
+  }
+  CHECK(nv_series(named(0x28B0, "NVIDIA RTX 2000 Ada Generation")) == 40);
+  CHECK(nv_series(named(0x26B2, "NVIDIA RTX 5000 Ada Generation")) == 40);
+  CHECK(nv_series(named(0x26B1, "NVIDIA RTX 6000 Ada Generation")) == 40);
+  CHECK(nv_series(named(0x2BB1, "NVIDIA RTX PRO 6000 Blackwell Workstation Edition")) == 50);
+  CHECK(nv_series(named(0x1E87, "NVIDIA GeForce RTX 2080")) == 20);
+  CHECK(nv_series(named(0x2184, "NVIDIA GeForce GTX 1660")) == 0);   // ray queries in the driver, no RT cores, no DLSS
+  CHECK(nv_series(named(0, "NVIDIA GeForce RTX 4080")) == 40);       // no id: the name
   CHECK(suggest_preset(g5090) == kUltra);
   CHECK(suggest_preset(g4070) == kMedium);
   CHECK(suggest_preset(g3060) == kLow);
@@ -351,8 +366,26 @@ static void test_dependencies_and_caps() {
   CHECK(c[knob_index("rt_geometry")] == 0);
   CHECK(c[knob_index("gi")] == 1);   // screen-space GI needs no RT
 
+  // lower_unsupported: only what the GPU cannot run, and what needed it; custom and unmet-but-supported values stay.
+  std::vector<int> file = preset_values(kUltra);
+  file[knob_index("rt_intensity")] = 80;
+  file[knob_index("gi")] = -1;
+  std::vector<int> low = file;
+  auto lowered = lower_unsupported(low, gpu_caps(g3060) | kCapOpacityMicromap | kCapShaderInt64 | kCapFragmentStores);
+  CHECK(lowered == std::vector<int>{knob_index("frame_generation")});
+  CHECK(low[knob_index("rt_intensity")] == 80 && low[knob_index("gi")] == -1);
+  file = preset_values(kLow); file[knob_index("frame_generation")] = 3;
+  lower_unsupported(file, gpu_caps(g4070));
+  CHECK(file[knob_index("frame_generation")] == 1);   // 4x on an RTX 40: 2x, not Off
+  // refused_choices: only the choice just turned up.
+  std::vector<int> before = preset_values(kHigh), edited = before;
+  edited[knob_index("frame_generation")] = 0;
+  CHECK(refused_choices(edited, before, edited, kCapRayQuery).empty());
+  CHECK(refused_choices(before, edited, before, kCapRayQuery).size() == 1);
+
   CHECK(key_change_needs_restart("fg", "0", "2"));
   CHECK(!key_change_needs_restart("fg", "2", "4"));
+  CHECK(key_change_needs_restart("reflex_without_fg", "0", "1"));
   CHECK(key_change_needs_restart("rt_alpha", "0", "1"));
   CHECK(!key_change_needs_restart("rf_max_rough", "0.6", "0.8"));
   CHECK(key_change_needs_restart("sharc_device", "1", "0"));   // device features at creation

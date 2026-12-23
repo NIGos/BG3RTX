@@ -318,7 +318,7 @@
       "\\[water\\] compose stability \\(\\d+ frames\\): frames with a water pass \\d+, composed \\d+, uncomposed \\d+ \\(on/off flips \\d+\\)",
       "\\[mem\\] ours \\(window\\): .*\\(within budget\\); guard (normal|LOW)",
       "gi: GPU cost [0-9.]+ ms/frame",
-      "\\[vt alpha\\].*"
+      "\\[vt alpha\\] [1-9][0-9]* masks loaded from .*vt_alpha \\([0-9.]+ MB BC4\\)"
     ],
     "wait_log_timeout": 10
   },

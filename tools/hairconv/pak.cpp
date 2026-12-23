@@ -132,6 +132,7 @@ bool decompress(int method, const uint8_t* src, size_t n, size_t usize, std::vec
       out.assign(src, src + n);
       return out.size() == usize || fail(error, "stored entry size mismatch");
     case kLz4:
+      if (usize / 256 > n) return fail(error, "LZ4: impossible size");   // expands at most 255 times
       if (frame || (n >= 4 && rd<uint32_t>(src) == 0x184D2204u))
         return lz4_frame(src, n, out, usize) || fail(error, "LZ4 frame: malformed or wrong size");
       return lz4_block(src, n, out, usize) || fail(error, "LZ4 block: malformed or wrong size");
@@ -173,11 +174,11 @@ std::string lower(std::string s) {
 }  // namespace
 
 bool Set::open(const std::wstring& data_dir, std::string* error) {
-  packages_.clear(); names_.clear(); entries_.clear();
+  packages_.clear(); names_.clear(); entries_.clear(); skipped_.clear();
   std::error_code ec;
   std::vector<fs::path> files;
   for (auto& e : fs::directory_iterator(data_dir, ec))
-    if (e.is_regular_file(ec) && lower(e.path().extension().string()) == ".pak") files.push_back(e.path());
+    if (e.is_regular_file(ec) && lower(narrow(e.path().extension().wstring())) == ".pak") files.push_back(e.path());
   if (ec || files.empty()) return fail(error, "no .pak files in " + narrow(data_dir));
   for (const fs::path& p : files) {
     // A numbered part of another package (Textures_1.pak beside Textures.pak) is read through its part 0.
@@ -195,9 +196,9 @@ bool Set::open(const std::wstring& data_dir, std::string* error) {
     uint8_t hdr[40];
     const bool ok = fread(hdr, 1, sizeof hdr, f) == sizeof hdr;
     fclose(f);
-    if (!ok || std::memcmp(hdr, "LSPK", 4) != 0) return fail(error, "rejected package " + pk.file + ": not an LSPK package");
+    if (!ok || std::memcmp(hdr, "LSPK", 4) != 0) { skipped_.push_back(pk.file + ": not an LSPK package"); continue; }
     pk.version = rd<uint32_t>(hdr + 4);
-    if (pk.version != 18) return fail(error, "rejected package " + pk.file + ": LSPK v" + std::to_string(pk.version) + " (v18 only)");
+    if (pk.version != 18) { skipped_.push_back(pk.file + ": LSPK v" + std::to_string(pk.version) + " (v18 only)"); continue; }
     pk.list_offset = rd<uint64_t>(hdr + 8);
     pk.list_size = rd<uint32_t>(hdr + 16);
     pk.flags = hdr[20];
@@ -207,6 +208,7 @@ bool Set::open(const std::wstring& data_dir, std::string* error) {
     pk.mtime = uint64_t(fs::last_write_time(p, ec).time_since_epoch().count());
     packages_.push_back(pk);
   }
+  if (packages_.empty()) return fail(error, "no readable package in " + narrow(data_dir) + " (" + skipped_.front() + ")");
   std::stable_sort(packages_.begin(), packages_.end(), [](const Package& a, const Package& b) {
     if (a.priority != b.priority) return a.priority < b.priority;
     const auto ra = patch_rank(a.file), rb = patch_rank(b.file);
@@ -226,12 +228,13 @@ bool Set::open(const std::wstring& data_dir, std::string* error) {
     std::vector<uint8_t> packed;
     bool ok = fread(head, 1, 8, f) == 8;
     const uint32_t count = ok ? rd<uint32_t>(head) : 0, csize = ok ? rd<uint32_t>(head + 4) : 0;
+    ok = ok && csize <= pk.bytes && uint64_t(count) * 272 <= uint64_t(csize) * 256;   // LZ4 expands at most 255 times
     if (ok) { packed.resize(csize); ok = fread(packed.data(), 1, csize, f) == csize; }
     fclose(f);
     std::vector<uint8_t> list;
     constexpr size_t kEntry = 272;
     if (!ok || !lz4_block(packed.data(), packed.size(), list, size_t(count) * kEntry))
-      return fail(error, pk.file + ": unreadable file list");
+      { skipped_.push_back(pk.file + ": unreadable file list"); continue; }
     for (uint32_t i = 0; i < count; ++i) {
       const uint8_t* e = &list[size_t(i) * kEntry];
       size_t len = 0;
@@ -389,6 +392,7 @@ bool parse_lsf(const uint8_t* data, size_t size, Resource& out, std::string* err
     if (strings.size() < 4) return fail(error, "truncated LSF names");
     const uint32_t nb = rd<uint32_t>(&strings[0]);
     q = 4;
+    if (nb > (strings.size() - 4) / 2) return fail(error, "truncated LSF names");   // 2 bytes each at least
     names.resize(nb);
     for (uint32_t b = 0; b < nb; ++b) {
       if (q + 2 > strings.size()) return fail(error, "truncated LSF names");

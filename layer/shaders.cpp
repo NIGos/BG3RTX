@@ -13,6 +13,7 @@
 // (or compiles) them at the first request, so the render thread finds them ready.
 #include "host.h"
 #include "shader_cache.h"
+#include "../common/path_encoding.h"
 
 #include <unknwn.h>
 #include <dxc/dxcapi.h>
@@ -61,12 +62,7 @@ static std::atomic<uint64_t> g_hits{0}, g_compiled{0}, g_failed{0}, g_build_us{0
 static uint64_t g_logged_total = ~0ull;
 static ULONGLONG g_stats_tick = 0;
 
-static std::wstring widen(const std::string& s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-  std::wstring w(n ? n - 1 : 0, L'\0');
-  if (n) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-  return w;
-}
+static std::wstring widen(const std::string& s) { return paths::wide(s); }
 
 static std::string shaders_dir() { return root_dir() + "\\shaders"; }
 
@@ -85,17 +81,14 @@ static bool load_dxc() {
   std::call_once(g_dxc_once, [] {
     HMODULE mod = LoadLibraryA((bin_dir() + "\\dxcompiler.dll").c_str());
     if (!mod) {
-      char sdk[MAX_PATH] = {};
-      if (GetEnvironmentVariableA("VULKAN_SDK", sdk, MAX_PATH))
-        mod = LoadLibraryA((std::string(sdk) + "\\Bin\\dxcompiler.dll").c_str());
+      const std::string sdk = paths::env_path("VULKAN_SDK", 32, log);
+      if (!sdk.empty()) mod = LoadLibraryA((sdk + "\\Bin\\dxcompiler.dll").c_str());
     }
     if (!mod) {
       log("[shaders] dxcompiler.dll not found beside the layer or in %%VULKAN_SDK%%\\Bin");
       return;
     }
-    char path[MAX_PATH] = {};
-    GetModuleFileNameA(mod, path, MAX_PATH);
-    g_dxc_path = path;
+    g_dxc_path = paths::usable(paths::module_file(mod), 1).path;
     g_dxc_create = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(mod, "DxcCreateInstance"));
   });
   return g_dxc_create != nullptr;
@@ -190,7 +183,7 @@ static std::string tool_id(int dbg) {
            sc::json_string(kArgsTemplate) + ", " + (sharc_dir().empty() ? "false" : "true");
   });
   if (base.empty()) return {};
-  const std::string id = base + ", " + std::to_string(dbg) + ", " + sc::json_string(dbg ? root_dir() : std::string()) + "]";
+  const std::string id = base + ", " + std::to_string(dbg) + ", " + sc::json_string(dbg ? paths::utf8(widen(root_dir())) : std::string()) + "]";
   return sc::sha256_hex(id.data(), id.size());
 }
 
@@ -209,8 +202,8 @@ static const std::string& cache_dir() {
   static std::string dir;
   static std::once_flag once;
   std::call_once(once, [] {
-    char buf[MAX_PATH] = {};
-    std::string env = GetEnvironmentVariableA("BG3RTX_SHADER_CACHE", buf, MAX_PATH) ? buf : "";
+    constexpr size_t kReserve = 110;   // "\\BG3RTX\\shader_cache\\xx\\<64 hex digits>.<suffix>"
+    const std::string env = paths::env_path("BG3RTX_SHADER_CACHE", kReserve, log);
     std::string lower = env;
     for (char& c : lower) c = char(tolower(static_cast<unsigned char>(c)));
     if (lower == "none" || lower == "0" || lower == "off") {
@@ -221,8 +214,8 @@ static const std::string& cache_dir() {
     if (!env.empty()) {
       d = env + "\\runtime";   // beside tools/shader_identity.py's sqlite cache, never in it
     } else {
-      char la[MAX_PATH] = {};
-      if (GetEnvironmentVariableA("LOCALAPPDATA", la, MAX_PATH)) d = std::string(la) + "\\BG3RTX\\shader_cache";
+      const std::string la = paths::env_path("LOCALAPPDATA", kReserve, log);
+      if (!la.empty()) d = la + "\\BG3RTX\\shader_cache";
     }
     if (d.empty() || !sc::ensure_dir(d)) {
       log("[shaders] cache: no usable folder (%s): every shader compiles", d.c_str());
@@ -580,7 +573,7 @@ void shader_poll() {
 // ---- launcher preparation (docs/RTX_HAIR_ROADMAP.md 2b): compile before Play ----
 // The launcher runs `BG3RTX.exe --precompile-shaders` as a BelowNormal child, which loads this DLL and calls this
 // export: every request of the list files (lines "file<TAB>entry<TAB>profile", or requests.txt's
-// "unseen<TAB>file<TAB>entry<TAB>profile") whose key the runtime cache does not hold is compiled with the game's own
+// "unseen<TAB>file<TAB>entry<TAB>profile"; paths in UTF-8) whose key the runtime cache does not hold is compiled with the game's own
 // DXC, arguments and key, and stored where the game reads it. Requests already cached cost a key and a read.
 // progress(user, done, total, compiled, failed) after each request; *cancel stops between requests.
 struct PrecompileReq { std::string file, entry, profile; };
@@ -594,7 +587,7 @@ static std::vector<PrecompileReq> precompile_list(const char* paths) {
     const std::string path = all.substr(a, b - a);
     a = b + 1;
     FILE* f = nullptr;
-    if (path.empty() || fopen_s(&f, path.c_str(), "rb") != 0 || !f) continue;
+    if (path.empty() || _wfopen_s(&f, paths::wide_text(path).c_str(), L"rb") != 0 || !f) continue;
     char line[1024];
     while (fgets(line, sizeof line, f)) {
       std::string l(line);

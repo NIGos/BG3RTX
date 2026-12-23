@@ -52,6 +52,34 @@ std::string json_escape(const std::string& s) {
   return o;
 }
 
+bool write_failure(const std::string& r) {
+  for (const char* s : {"cannot write ", "cannot replace ", "LZMS compression failed"})
+    if (r.find(s) != std::string::npos) return true;
+  return false;
+}
+bool io_failure(const std::string& r) {
+  if (write_failure(r)) return true;
+  for (const char* s : {": unreadable", ": cannot open part ", ": truncated read", "out of memory"})
+    if (r.find(s) != std::string::npos) return true;
+  return false;
+}
+std::string io_message(size_t styles, bool writing) {
+  return std::to_string(styles) + (styles == 1 ? " style" : " styles") + " could not be " + (writing ? "saved" : "read or saved") +
+         " (disk full, or a file in use): free some space or close the program that uses the files, then start again.";
+}
+bool stale(const std::string& rec, const std::string& out_dir) {
+  const std::string key = "\"asset\": \"";
+  const size_t a = rec.find(key);
+  if (a != std::string::npos) {
+    const size_t b = a + key.size();
+    std::error_code ec;
+    return !fs::exists(path_of(out_dir) / path_of(rec.substr(b, rec.find('"', b) - b)), ec);
+  }
+  if (rec.find("\"verdict\": \"reject\"") == std::string::npos) return false;
+  const size_t r = rec.find("\"reasons\": [");
+  return r != std::string::npos && io_failure(rec.substr(r, rec.find("\"]", r) - r));
+}
+
 Rec reject(const std::string& name, const std::string& reason, const std::string& extra_json) {
   Rec rec;
   rec.name = name;
@@ -134,10 +162,12 @@ Rec process(const std::string& name, const Input& in_arg, const Mesh* grid_ref, 
   int bits = 0;
   if (rec.verdict == "pass" || (rec.verdict == "needs-review" && o.accept_review)) {
     const std::string file = rec.index_id + ".hgrm";
-    fs::create_directories(o.out_dir);
-    const std::string dst = (fs::path(o.out_dir) / file).string();
+    const fs::path out = path_of(o.out_dir) / file;
+    std::error_code dir_ec;
+    fs::create_directories(out.parent_path(), dir_ec);   // a failure shows as "cannot write" below
+    const std::string dst = utf8_of(out);
     bits = write_v3(dst, in.mesh, g, &error);
-    if (bits) { rec.asset = file; std::error_code ec; rec.bytes = fs::file_size(dst, ec); }
+    if (bits) { rec.asset = file; std::error_code ec; rec.bytes = fs::file_size(out, ec); }
     else { rec.verdict = "reject"; rec.reasons.push_back(error); }
   }
   lap("write");
@@ -177,12 +207,14 @@ Rec process(const std::string& name, const Input& in_arg, const Mesh* grid_ref, 
 }
 
 bool write_text(const fs::path& p, const std::string& text) {
-  const fs::path tmp = p.string() + "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+  const fs::path tmp = p.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
   FILE* f = nullptr;
   if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) return false;
-  const bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-  fclose(f);
-  return ok && MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING);
+  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  ok = fclose(f) == 0 && ok;
+  if (ok && MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+  DeleteFileW(tmp.c_str());
+  return false;
 }
 
 std::string read_text(const fs::path& p) {

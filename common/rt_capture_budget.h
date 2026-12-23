@@ -1,10 +1,22 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 namespace bg3::capture_budget {
+// The one RT scene capture (geocapture.cpp g_scratch) stays busy from its pass's begin to its end. If the game drops the
+// recording in between (reset, freed or begun again), the end never comes. The discard hook runs under the command table
+// lock and must not take the capture lock (the pass-begin hook takes them in the other order), so it only leaves a mark;
+// the next pass begin, under the capture lock, takes it and starts over.
+class AbandonedCapture {
+  std::atomic<bool> dropped{false};
+public:
+  void started() { dropped.store(false, std::memory_order_relaxed); }
+  void discard() { dropped.store(true, std::memory_order_release); }
+  bool take(bool busy) { return busy && dropped.exchange(false, std::memory_order_acq_rel); }   // true: start over
+};
 inline constexpr uint64_t mib=uint64_t(1)<<20;
 inline bool storage_range_supported(uint64_t size,uint64_t limit){return size && limit && size<=limit;}
 

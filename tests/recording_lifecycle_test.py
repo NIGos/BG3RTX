@@ -35,6 +35,53 @@ class RecordingLifecycle(unittest.TestCase):
             self.assertIn("post_discard_recording", code)
             self.assertIn("sl_discard_recording", code)
 
+    def test_records_are_forgotten_before_the_driver_destroys(self):
+        # A handle may be reused by another thread as soon as the driver has destroyed it: a record erased after that
+        # is the new object's (tests/descriptor_epoch_test.cpp runs the hazard).
+        cases = [("layer/tracker.cpp", f, call, forgets) for f, call, forgets in (
+            ("DestroyShaderModule", "vk.DestroyShaderModule(",
+             ("geo_forget_module(m)", "hair_primary_forget_module(m)", "modules.erase(m)", "module_validation.erase(m)")),
+            ("DestroyPipeline", "vk.DestroyPipeline(",
+             ("geo_forget_pipeline(p)", "water_forget_pipeline(p)", "hair_primary_forget_pipeline(p)", "pipelines.erase(p)")),
+            ("DestroyFramebuffer", "vk.DestroyFramebuffer(", ("framebuffers.erase(fb)",)),
+            ("DestroyRenderPass", "vk.DestroyRenderPass(", ("render_passes.erase(rp)",)),
+            ("DestroyDescriptorUpdateTemplate", "vk.DestroyDescriptorUpdateTemplate(", ("templates.erase(t)",)),
+            ("DestroyDescriptorPool", "vk.DestroyDescriptorPool(", ("descriptor_pool_reset(",)),
+            ("DestroyImage", "vk.DestroyImage(", ("images.erase(img)",)),
+            ("DestroyImageView", "vk.DestroyImageView(", ("views.erase(v)",)),
+            ("DestroyBuffer", "vk.DestroyBuffer(", ("buffer_mem.erase(b)",)),
+            ("FreeMemory", "vk.FreeMemory(", ("mapped.erase(m)",)),
+            ("DestroySwapchainKHR", "sl_destroy_swapchain(", ("g_swapchains.erase(it)", "images.erase(img)")))]
+        cases += [("layer/cmd.cpp", "DestroyCommandPool", "vk.DestroyCommandPool(",
+                   ("omm::pool_discard(pool,true)", "discard_recordings(device,pool,true)")),
+                  ("layer/cmd.cpp", "FreeCommandBuffers", "vk.FreeCommandBuffers(",
+                   ("omm::command_discard(", "bvh_cmd_reset(", "cmd_forget("))]
+        for path, function, call, forgets in cases:
+            code = body(path, function)
+            for forget in forgets:
+                with self.subTest(function=function, forget=forget):
+                    self.assertLess(code.index(forget), code.rindex(call))
+
+    def test_dispatch_keys_are_read_before_the_destroy(self):
+        for function in ("DestroyInstance", "DestroyDevice"):
+            code = body("layer/layer.cpp", function)
+            self.assertLess(code.index("dkey("), code.index("->" + function + "(" if "Instance" in function
+                                                           else "vk." + function + "("))
+
+    def test_every_creation_attempt_starts_from_our_link(self):
+        # The layers below advance link->u.pLayerInfo: a retry without the reset skips them.
+        reset = "link->u.pLayerInfo = next_link;"
+        instance = body("layer/layer.cpp", "CreateInstance")
+        self.assertEqual(len(re.findall(r"[^_\w]create\(", instance)), instance.count(reset))
+        device = body("layer/layer.cpp", "CreateDevice")
+        self.assertEqual(device.count("down_create("), 1)
+        self.assertLess(device.index(reset), device.index("down_create("))
+
+    def test_periodic_capture_lines_need_detailed_logging(self):
+        for path, line in (("layer/geocapture.cpp", "[rt-capture] discard filter 1 frame"),
+                           ("layer/omm_backend.cpp", "[omm] recorded EXT build")):
+            self.assertIn('log_stats("' + line, (ROOT / path).read_text())
+
     def test_only_successful_submissions_publish_uploads(self):
         source = (ROOT / "layer/layer.cpp").read_text()
         for function in ("QueueSubmit", "QueueSubmit2"):

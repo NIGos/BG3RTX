@@ -377,7 +377,7 @@ void dlss5_device_destroy(DeviceData* dd){
   has_recordings.store(false);
 }
 
-VkResult dlss5_create_device(InstanceData* id,PFN_vkCreateDevice create,VkPhysicalDevice physical,const VkDeviceCreateInfo* ci,const VkAllocationCallbacks* alloc,VkDevice* out){
+VkResult dlss5_create_device(InstanceData* id,const std::function<VkResult(VkPhysicalDevice,const VkDeviceCreateInfo*,const VkAllocationCallbacks*,VkDevice*)>& create,VkPhysicalDevice physical,const VkDeviceCreateInfo* ci,const VkAllocationCallbacks* alloc,VkDevice* out){
   if(!cfg_int("dlss5_nr",0))return create(physical,ci,alloc,out);
   if(retired_owner.load()){log("[dlss5] NR disabled after device recreation; retained owner requires process restart");return create(physical,ci,alloc,out);}
   if(!id||!id->GetPhysicalDeviceFeatures2||!id->EnumerateDeviceExtensionProperties)return create(physical,ci,alloc,out);

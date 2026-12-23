@@ -17,6 +17,17 @@ EXCLUDED = {'bg3rtx_user.ini', 'trace_terrain_packet.request', 'trace', 'bg3rtx'
             'bin/GFSDK_Aftermath_Lib.x64.dll',
             'bin/sl/nvngx_dlssnr.dll'}  # Launcher-staged user runtime, never bundled.
 PREFIXES = ('captures/', 'external/', '../../../external/')
+# Data the layer opens beside the asset database (assetdb_file()) that no package contains, on purpose. A path in
+# neither this list nor the package plan fails: 0.9.6 shipped texts that promised a feature whose data was missing.
+# value: (why, words of a player text that may only appear in a paragraph that says it is not there).
+NOT_SHIPPED = {
+    'data/assetdb/vt_alpha': ('cutout masks derive from game textures; generated on the development PC (P4_OMM 11.2j)',
+                              r'(?i)cut-?out masks?|opacity micro-?maps?'),
+    'data/assetdb/hair_grooms': ("RTX Hair styles, converted on the player's PC by bg3rtx_hairconv", None),
+    'data/assetdb/hair_capture': ('hair meshes the layer records while playing', None),
+    'data/assetdb/hair_seen.txt': ('list of hair meshes the layer has seen', None),
+}
+SAYS_MISSING = re.compile(r'(?i)\bnot (yet )?(active|included?|in the download)|\b(does|are|is) not include')
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|/\*.*?\*/|//[^\n]*', re.S)
 
 
@@ -34,6 +45,49 @@ def direct_paths(code):
         if path not in EXCLUDED and not path.startswith(PREFIXES):
             paths.add(path)
     return paths
+
+
+def assetdb_paths(code):
+    """(paths built from the asset database's folder, uses of assetdb_file() this could not read)."""
+    uses = [m.start() for m in re.finditer(r'\bassetdb_file\s*\(\s*\)\s*;', code)]
+    paths, unread = set(), 0
+    for i, at in enumerate(uses):
+        body = code[at:min(at + 400, uses[i + 1] if i + 1 < len(uses) else len(code))].split('\n}')[0]
+        found = re.findall(r'\+\s*"\\\\([^"\n]+)"', body)
+        paths.update('data/assetdb/' + f.replace('\\\\', '/') for f in found)
+        unread += not found
+    return paths, unread
+
+
+def layer_assetdb_paths():
+    paths = set()
+    for source in sorted(p for d in ('layer', 'core') for p in (ROOT / d).rglob('*') if p.suffix in ('.cpp', '.h', '.inl')):
+        if source.name in ('assetdb.cpp', 'assetdb.h'):
+            continue   # defines it; its own file is a direct path
+        found, unread = assetdb_paths(code_only(source.read_text(encoding='utf-8')))
+        if unread:
+            raise AssertionError(f'{source.name}: {unread} use(s) of assetdb_file() with no path this test can read')
+        paths |= found
+    return paths
+
+
+def text_problems(name, text):
+    """Paragraphs, list items and table rows of a player text that name an unshipped feature as if it worked."""
+    out = []
+    for part in re.split(r'\n\s*\n|\n(?=\s*(?:- |\[\*\]|\|))', text.replace('\r\n', '\n')):
+        for path, (_, words) in NOT_SHIPPED.items():
+            if words and re.search(words, part) and not SAYS_MISSING.search(' '.join(part.split())):
+                out.append(f'{name}: "{" ".join(part.split())[:140]}" but {path} is not in the package')
+    return out
+
+
+def player_texts():
+    version = re.search(r'"(\d+\.\d+\.\d+)', (ROOT / 'tools/launcher/version.h').read_text(encoding='utf-8'))[1]
+    release = ROOT / 'docs/release'
+    named = [ROOT / 'README.md', ROOT / 'docs/USER_SETTINGS.md', release / 'README.md',
+             release / f'RELEASE_NOTES_{version}.md', release / f'nexus/changelog_{version}.txt',
+             *sorted((release / 'nexus').glob('*.bbcode'))]
+    return [p for p in named if p.is_file()]
 
 
 def runtime_files():
@@ -87,6 +141,9 @@ def check_plan(plan, required):
     missing = sorted(required - destinations)
     if missing:
         raise AssertionError('Runtime inputs absent from package plan: ' + ', '.join(missing))
+    leaked = sorted(d for d in destinations for n in NOT_SHIPPED if d == n or d.startswith(n + '/'))
+    if leaked:
+        raise AssertionError('Declared not shipped but in the package plan: ' + ', '.join(leaked))
     return entries
 
 
@@ -110,6 +167,24 @@ class PackageRuntimeTest(unittest.TestCase):
         manifest = json.loads((ROOT / 'scripts/package-third-party.json').read_text(encoding='utf-8'))
         self.assertFalse(any(Path(e['destination']).name.lower() == 'nvngx_dlssnr.dll'
                              for e in manifest['binaries']))
+
+    def test_every_assetdb_path_is_shipped_or_declared_not_shipped(self):
+        self.assertEqual(assetdb_paths('std::string d = assetdb_file();\nreturn d + "\\\\new_data";\n}'),
+                         ({'data/assetdb/new_data'}, 0))
+        self.assertEqual(assetdb_paths('auto d = assetdb_file();\nreturn d;\n}')[1], 1)
+        used = layer_assetdb_paths()
+        self.assertEqual(sorted(used - set(NOT_SHIPPED)), [], 'ship it, or declare it in NOT_SHIPPED and tell players')
+        self.assertEqual(sorted(set(NOT_SHIPPED) - used), [], 'NOT_SHIPPED names a path the layer no longer opens')
+
+    def test_player_texts_do_not_promise_unshipped_data(self):
+        self.assertTrue(text_problems('x', '- All 71 cutout masks load; 17 were rejected before.'))
+        self.assertTrue(text_problems('x', '- Opacity micromaps work again in High and Ultra.\n- Water is not active.'))
+        self.assertFalse(text_problems('x', '- Opacity micromaps are not active in\n  the download.'))
+        texts = player_texts()
+        self.assertGreaterEqual(len(texts), 6)
+        self.assertEqual([p for t in texts for p in text_problems(t.name, t.read_text(encoding='utf-8'))], [])
+        sticky = ROOT / 'docs/release/nexus/sticky_post.bbcode'
+        self.assertLess(len(sticky.read_text(encoding='utf-8')), 5000, 'Nexus refuses a longer sticky post')
 
     def test_source_runtime_inputs_in_package_plan(self):
         required = runtime_files()

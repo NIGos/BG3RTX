@@ -54,6 +54,7 @@
 #include "../common/vram_guard.h"
 #include "../common/as_chunk_alloc.h"
 #include "../common/vram_compact.h"
+#include "../common/omm_content_registry.h"
 #include "omm_native_plain.h"
 #include "omm_submit.h"
 #include "../common/omm_material_cache.h"
@@ -113,7 +114,7 @@ constexpr uint32_t kNone = UINT32_MAX;
 
 DeviceData* g_dd = nullptr;
 bool g_on = false;
-bool g_failed = false;
+vram_compact::FailureRetry g_fail;   // an allocation failed: the legacy build runs until the next try (bvh_on_present)
 std::mutex g_mu;
 std::atomic<bool> g_any_mesh{false};
 
@@ -403,6 +404,9 @@ Buf g_compact_status; // private completion words; never aliased by the legacy s
 struct OldPool { Buf buf; uint64_t frame; };
 std::vector<OldPool> g_old_pools;
 vram_compact::QuietWindow g_pool_quiet;
+uint64_t g_build_rec = 0;                      // the running bvh_build's record
+vram_compact::PoolReplacements g_pool_copies;  // growths and trims whose command buffer was not yet seen submitted
+void pool_copy_note();                         // the current g_pool's bytes come from a copy in the running build
 bool g_pool_snapshots = false;
 uint64_t g_pool_repacks = 0, g_pool_saved = 0;
 
@@ -457,6 +461,7 @@ bool pool_alloc_raw(VkCommandBuffer cmd, VkDeviceSize size, VkDeviceSize* off) {
     g_dd->vk.CmdCopyBuffer(cmd, g_pool.b, nb.b, 1, &r);
     barrier(cmd, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, kCS | kAS, kRW);
     free_buf(g_pool);
+    pool_copy_note();
     log("[bvh] mesh pool grown to %llu MB", (unsigned long long)(cap >> 20));
   }
   g_pool = nb;
@@ -486,6 +491,7 @@ struct Mesh {
   VkDeviceSize pool_off = 0, pool_size = 0;
   AsAlloc as;
   VkDeviceSize compact_size = 0;
+  uint64_t compact_retry = 0;         // its compaction destination was refused: the frame of the next try (0: never refused)
   bool compacted = false;
   bool check_pending = false;
   uint64_t created = 0, last_used = 0, last_audit = 0;
@@ -517,6 +523,7 @@ struct OmmInstanceRange {
   VkDeviceSize epoch_bytes{};
 };
 std::vector<OmmInstanceRange> g_omm_ranges[kSceneSlots];
+bool g_omm_static = false;   // this capture may feed the static micro-map path (omm::static_path)
 struct RejectRec { uint64_t until; uint32_t count; };
 std::unordered_map<uint64_t, RejectRec> g_rejected;
 uint32_t g_compact_next = 0;
@@ -602,6 +609,8 @@ std::unordered_map<uint64_t, DynSlot> g_dyn;
 // rt_cascade_casters: the BLAS of last frame's cascade-only soup, a new one every build (the
 // previous one is released once no live scene slot's TLAS references it: as_destroy).
 AsAlloc g_casc_as;
+uint64_t g_casc_rec = 0;          // build record of its last build/refit: reused only once that was submitted
+bool g_casc_proven = false;       // that submit was seen (the registry may forget old records while a kept BLAS lives on)
 uint64_t g_casc_sig = 0;          // the draw list g_casc_as was built from (rt_cascade_refit)
 uint32_t g_casc_tris = 0, g_casc_refits = 0;
 // rt_cascade_keep_refused: the camera-relative origin g_casc_as's soup was built or refitted against (the instance
@@ -772,6 +781,9 @@ bool rec_submitted(uint64_t id) { return rec_state(id) == kRecSubmitted; }
 void compact_record_pin(uint64_t id, bool pin) {
   std::lock_guard<std::mutex> lock(g_fix_mu);
   if (pin) g_compact_records.retain(id); else g_compact_records.release(id);
+}
+void pool_copy_note() {
+  if (g_pool_copies.note(g_build_rec)) compact_record_pin(g_build_rec, true);
 }
 
 // ---- GPU-side bookkeeping ----
@@ -1252,27 +1264,30 @@ const GroomAsset::Lod* groom_lod(VkCommandBuffer cmd, uint64_t id, GroomAsset& a
   // rt_hair_groom_async (default 0, live): the file read and LZMS decode run on a worker thread instead of inside
   // this build (median 47 ms, max 203 ms per LOD in the user's log of 2026-11-14); the draw keeps its cards (or its
   // built LOD, rt_hair_groom_lod_keep) until a later build finds the bytes ready.
-  // Synchronous read: the pool range is taken BEFORE the decode, from the index's counts. User log 2026-11-20
+  // The pool range is taken BEFORE the decode, from the index's counts (async: held only during this call until the
+  // bytes are ready, so a refused range never costs a decode or throws finished bytes away). User log 2026-11-20
   // 16:47:19-20: with the pool's growth refused by the VRAM guard, two LODs were decoded 9 times each (63 + 31 ms
   // per build, 1.07 s in all) and thrown away after a failed pool_alloc, under five 100 ms Streamline hitches.
   const bool async = src && cfg_int("rt_hair_groom_async", 0) != 0;
   GroomAsset::Lod n;
   VkDeviceSize total = 0, base = 0;
-  bool have_range = false;
-  if (src && !async && uint32_t(lod) < src->asset.lod_count) {
+  const bool have_range = src && uint32_t(lod) < src->asset.lod_count;
+  if (have_range) {
     total = layout(n, src->asset.lod_points[lod], src->asset.lod_segments[lod]);
     if (!groom_make_room(total, now)) return nullptr;
     if (!pool_alloc(cmd, total, &base)) return nullptr;
-    have_range = true;
   }
   bool read = false;
-  if (async) {
+  if (async && have_range) {
     const hair_groom::LodDecode state = hair_groom::read_lod_async(*src, uint32_t(lod), bytes, l, now);
-    if (state == hair_groom::LodDecode::Pending) return nullptr;
+    if (state == hair_groom::LodDecode::Pending) {
+      g_pool_ra.release(base, total);   // no command used it
+      return nullptr;
+    }
     read = state == hair_groom::LodDecode::Ready;
-  } else read = src && hair_groom::read_lod(*src, uint32_t(lod), bytes, l);
+  } else read = have_range && hair_groom::read_lod(*src, uint32_t(lod), bytes, l);
   // The decoded counts must be the index's (read_lod validates the header against the indexed file).
-  if (read && have_range && (l.points != src->asset.lod_points[lod] || l.segments != src->asset.lod_segments[lod]))
+  if (read && (l.points != src->asset.lod_points[lod] || l.segments != src->asset.lod_segments[lod]))
     read = false;
   if (!read) {
     if (have_range) g_pending_free.push_back({now + kGroomFreeLag, -1, base, total});
@@ -1281,11 +1296,6 @@ const GroomAsset::Lod* groom_lod(VkCommandBuffer cmd, uint64_t id, GroomAsset& a
     return nullptr;
   }
   n.points = l.points; n.segments = l.segments; n.keep = l.keep;
-  if (!have_range) {
-    total = layout(n, l.points, l.segments);
-    if (!groom_make_room(total, now)) return nullptr;
-    if (!pool_alloc(cmd, total, &base)) return nullptr;
-  }
   GroomUpload u{};
   if (!make_buf(u.staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "hair groom upload")) {
     g_pending_free.push_back({now + kGroomFreeLag, -1, base, total});
@@ -1339,7 +1349,13 @@ const GroomAsset::Cam* groom_cam(VkCommandBuffer cmd, uint64_t id, GroomAsset& a
   if (d.host_seg.empty()) {   // the key went on after this LOD's upload: decode it once more
     std::vector<uint8_t> bytes;
     hair_groom::Lod l;
-    if (!hair_groom::read_lod(*src, uint32_t(lod), bytes, l) || l.points != d.points || l.segments != d.segments) {
+    bool read = false;
+    if (cfg_int("rt_hair_groom_async", 0) != 0) {   // on the worker, as the LOD's own arrays
+      const hair_groom::LodDecode state = hair_groom::read_lod_async(*src, uint32_t(lod), bytes, l, now);
+      if (state == hair_groom::LodDecode::Pending) return nullptr;
+      read = state == hair_groom::LodDecode::Ready;
+    } else read = hair_groom::read_lod(*src, uint32_t(lod), bytes, l);
+    if (!read || l.points != d.points || l.segments != d.segments) {
       c.failed = true;
       return nullptr;
     }
@@ -1983,6 +1999,72 @@ void reject(uint64_t key, Reject why) {
   ++g_st.rejected[why];
 }
 
+// Every per-draw slot goes: its BLAS, its pool ranges and its groom (freed behind the scenes that may still trace them).
+void dyn_slots_free(uint64_t now) {
+  for (auto& [key, s] : g_dyn) {
+    as_destroy(s.as);
+    if (s.hold_size) g_pending_free.push_back({now, -1, s.hold_off, s.hold_size});
+    if (s.hair_bounds_size) g_pending_free.push_back({now, -1, s.hair_bounds_off, s.hair_bounds_size});
+    if (s.omm_index_size) g_pending_free.push_back({now, -1, s.omm_index_off, s.omm_index_size});
+    if (s.groom) groom_release(*s.groom, now);
+  }
+  g_dyn.clear();
+}
+void evict_all() {
+  std::vector<uint64_t> keys;
+  keys.reserve(g_meshes.size());
+  for (const auto& [key, m] : g_meshes) keys.push_back(key);
+  for (uint64_t key : keys) evict(key);
+}
+// The groom LODs whose upload was recorded leave the pool. A staged upload not yet recorded keeps its range (the copy
+// still targets it).
+VkDeviceSize groom_lods_free(uint64_t now) {
+  VkDeviceSize freed = 0;
+  for (auto& [id, a] : g_groom_assets)
+    for (auto& l : a.lods)
+      if (l.size && l.upload_rec) {
+        g_pending_free.push_back({now + kGroomFreeLag, -1, l.base, l.size});
+        g_groom_pool_used -= (std::min)(g_groom_pool_used, l.size);
+        freed += l.size + groom_cams_free(l, now);
+        l = {};
+      }
+  return freed;
+}
+
+// A growth or trim of the mesh pool is current as soon as its copy is recorded. If the game dropped that command buffer
+// the copy never ran and the pool holds none of the earlier bytes: every cached mesh, hold snapshot and groom range is
+// made again. Called before a capture classifies its draws (so evicted meshes are captured) and on present.
+void pool_copies_poll(uint64_t now) {
+  if (g_pool_copies.records.empty()) return;
+  if (!g_pool_copies.poll([](uint64_t rec) { return rec_state(rec); }, [](uint64_t rec) { compact_record_pin(rec, false); }))
+    return;
+  const size_t meshes = g_meshes.size();
+  evict_all();
+  for (auto& [key, s] : g_dyn) {
+    if (s.hold_size) g_pending_free.push_back({now, -1, s.hold_off, s.hold_size});
+    s.hold_size = 0;
+    s.hold_rec = 0;
+    s.hold_has_alpha = false;
+    s.hold_alpha = {};
+    if (s.groom) { groom_release(*s.groom, now); s.groom.reset(); }
+  }
+  const VkDeviceSize grooms = groom_lods_free(now);
+  log("[bvh] frame %llu: the command buffer that replaced the mesh pool was dropped without a submit: %zu cached meshes "
+      "and %.1f MB of groom arrays are made again", (unsigned long long)now, meshes, double(grooms) / 1048576.0);
+}
+
+// A build stopped after it changed its state (meshes and slots marked built, their build commands never recorded):
+// nothing of it may be reused, so the split starts empty at the next build.
+void split_reset(uint64_t now) {
+  evict_all();
+  dyn_slots_free(now);
+  if (g_casc_as.as) as_destroy(g_casc_as);
+  g_casc_origin_ok = false;
+  g_casc_rec = 0;
+  g_casc_proven = false;
+  g_tlas_valid = false;
+}
+
 uint32_t status_slots(uint32_t n) {
   uint32_t s = g_status_next;
   if (s + n > kStatusSlots) s = 0;
@@ -2100,6 +2182,7 @@ void pool_repack_begin(VkCommandBuffer cmd, uint64_t rec, uint64_t now) {
     barrier(cmd, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, kCS | kAS, kRW);
     g_old_pools.push_back({g_pool, now});
     g_pool = nb;
+    pool_copy_note();
     ++g_pool_epoch;
     if (mesh_moved) {   // the hit-material rows of later scenes take the new offsets; older scenes keep their snapshots
       for (const vram_compact::PoolMoveTo& mv : moves)
@@ -2235,7 +2318,7 @@ void relocate_cached_blas(VkCommandBuffer cmd, JobBatch& batch) {
   for (size_t source : order) {
     std::vector<uint64_t> keys, sizes;
     for (const auto& [key, m] : g_meshes)
-      if (m.as.chunk == int(source) && m.state == kReady && (m.compacted || !cfg_int("rt_mesh_compact", 1))) {
+      if (m.as.chunk == int(source) && m.state == kReady && (m.compacted || m.compact_retry || !cfg_int("rt_mesh_compact", 1))) {
         keys.push_back(key);sizes.push_back(m.as.size);
       }
     if (keys.empty() || keys.size() > budget) continue;
@@ -2332,11 +2415,15 @@ void bvh_device_destroyed(DeviceData* dd) {
   }
   as_destroy(g_casc_as);
   g_casc_origin_ok = false;
+  g_casc_rec = 0;
+  g_casc_proven = false;
   for (JobBatch& b : g_batches)
     for (Swap& s : b.swaps) as_destroy(s.c);
   g_batches.clear();
   if (g_pool_copy.target.b) free_buf(g_pool_copy.target);
   g_pool_copy = {};
+  g_pool_copies = {};
+  g_fail = {};
   { std::lock_guard<std::mutex> fl(g_fix_mu);g_compact_records.clear();g_pool_uncertain.clear(); }
   for (auto& old : g_old_pools) free_buf(old.buf);
   g_old_pools.clear();native_hit::pool_compact_thaw();g_pool_quiet = {};
@@ -2440,10 +2527,12 @@ void bvh_vram(BvhVram* out) {
     if (d.groom) out->hair_blas += d.groom->as.size + d.groom->cam_as.size;
 }
 
-bool bvh_split_wanted() { return g_on && !g_failed && cfg_hot(CfgHot::rt_bvh_split) != 0; }
+bool bvh_split_wanted() { return g_on && !g_fail.failed && cfg_hot(CfgHot::rt_bvh_split) != 0; }
 
 void bvh_begin_capture(VkCommandBuffer) {
   std::lock_guard<std::mutex> lock(g_mu);
+  pool_copies_poll(frame_index());
+  g_omm_static = omm::static_path(cfg_hot(CfgHot::rt_omm) != 0, cfg_int("rt_omm_dyn", 0) != 0);
   const bool content_on = cfg_int("rt_mesh_content_id", 0) != 0;
   if (g_content_on) {
     if (g_content_captures == 2 || g_content_captures % 120 == 0 || !content_on)
@@ -2478,16 +2567,7 @@ void bvh_begin_capture(VkCommandBuffer) {
   // slots release their points as their draws are captured without a groom). A staged upload not yet recorded keeps
   // its range until it is recorded (the copy still targets it), then goes the next frame.
   if (!g_groom_on && g_groom_pool_used) {
-    uint64_t freed = 0;
-    const uint64_t now = frame_index();
-    for (auto& [id, a] : g_groom_assets)
-      for (auto& l : a.lods)
-        if (l.size && l.upload_rec) {
-          g_pending_free.push_back({now + kGroomFreeLag, -1, l.base, l.size});
-          g_groom_pool_used -= (std::min)(g_groom_pool_used, l.size);
-          freed += l.size + groom_cams_free(l, now);
-          l = {};
-        }
+    const VkDeviceSize freed = groom_lods_free(frame_index());
     if (freed) log("[hair groom] off: %.1f MB of groom LOD arrays released from the mesh pool", double(freed) / 1048576.0);
   }
   // The join's gate, logged when it changes (startup, key toggles, level loads that change the capture).
@@ -2597,7 +2677,8 @@ BvhVerdict bvh_classify(VkCommandBuffer cmd, const BvhDraw& d, uint32_t* token, 
   // Capture while the exact native draw is still bound, including cached draws
   // that skip transform feedback. Build-time tracker state belongs to another
   // pipeline and cannot recover this material's sampler/descriptor identity.
-  if(d.alpha && ip.uv_ok && cfg_hot(CfgHot::rt_omm) && omm::available_for(g_dd)) {
+  // Not with rt_omm_dyn: it replaces the static path, and the content epochs that path proves its masks with stay off.
+  if(d.alpha && ip.uv_ok && g_omm_static && omm::available_for(g_dd)) {
     AlphaFs fs{};AlphaSnapshot source{};omm::NativePlainCapture captured{};
     ++g_st.omm_draws;
     if(alpha_lookup(s->fs,&fs) && alpha_capture_source(cmd,fs,0,fd.tris_per_instance,&source) &&
@@ -2753,7 +2834,7 @@ void slot_stable_assign() {
 bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkCommandBuffer, uint32_t), uint32_t slot,
                BvhResult* out) {
   std::lock_guard<std::mutex> lock(g_mu);
-  if (!g_on || g_failed || slot >= kSceneSlots || !ensure_pipeline()) return false;
+  if (!g_on || g_fail.failed || slot >= kSceneSlots || !ensure_pipeline()) return false;
   slot_stable_assign();
   const bool cpu_opt = cfg_hot(CfgHot::cpu_opt1) != 0;
   // No pointers or GPU state. Only capacity survives a build, including failures.
@@ -2798,6 +2879,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
   const int rebuild_frames = (std::max)(cfg_int("rt_rebuild_frames", 60), 1);
   // This command buffer's build record (bvh_on_submit marks it submitted).
   const uint64_t rec = bvh_rec_register(cmd);
+  g_build_rec = rec;
   // rtscene handed us a genuinely retired slot. Inspect its immutable GPU
   // result and end-of-use invalidation flag BEFORE resetting its generation.
   if(const auto* proof=g_omm_mapped_stamp[slot];proof && g_omm_expected[slot] &&
@@ -3003,10 +3085,11 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
   const bool casc = cap.cascade_tris && cap.cascade_xfb && cap.cascade_stride >= 12;
   const uint32_t n_inst = n_static + uint32_t(dyn.size()) + (casc ? 1u : 0u);
   if (!ensure_ring(n_inst + (g_groom_on ? kGroomMax : 0u), n_mats + (compact_holds ? uint32_t(dyn.size()) : 0u)) || !ensure_tlas(slot, (std::max)(n_inst, 1u))) {
-    g_failed = true;
-    log("[bvh] allocation failed (%u instances, ring %d, TLAS %d); the split is off, the legacy build takes over%s", n_inst,
-        int(g_ring.b != VK_NULL_HANDLE), int(g_tlas[slot].as != VK_NULL_HANDLE),
-        g_groom_on ? " (hair grooms join only in the split: no strands this session)" : "");
+    const uint64_t delay = g_fail.fail(now);
+    log("[bvh] allocation failed (%u instances, ring %d, TLAS %d); the split is off for %llu frames, the legacy build takes "
+        "over%s", n_inst, int(g_ring.b != VK_NULL_HANDLE), int(g_tlas[slot].as != VK_NULL_HANDLE), (unsigned long long)delay,
+        g_groom_on ? " (hair grooms join only in the split: no strands until then)" : "");
+    split_reset(now);
     return false;
   }
   // This build's region of the host ring: the scene slot's, retired on the GPU
@@ -3213,7 +3296,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
     AlphaRec hair_record{};
     const bool hair=geo_native_hair_enabled() && fd.cap_alpha && fd.rec!=kNone && alpha_native_hair_record(fd.rec,&hair_record);
     if(hair && !ensure_hair_pipeline()){
-      log("[hair geometry] bounds pipeline unavailable: scene rejected, RT must not pass its gate");return false;
+      log("[hair geometry] bounds pipeline unavailable: scene rejected, RT must not pass its gate");split_reset(now);return false;
     }
     // The bounds were reserved before the decisions (the native pool pass above; the Vulkan AABB stride is 24).
     // Without them (pool full) the draw is left out of this build, like a refused per-draw BLAS.
@@ -3309,6 +3392,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
         if (s.hold_size) g_pending_free.push_back({now, -1, s.hold_off, s.hold_size});
         if(s.hair_bounds_size)g_pending_free.push_back({now,-1,s.hair_bounds_off,s.hair_bounds_size});
         if (s.omm_index_size) g_pending_free.push_back({now, -1, s.omm_index_off, s.omm_index_size});
+        if (s.groom) groom_release(*s.groom, now);
         g_dyn.erase(key);
         key = 0;
         continue;
@@ -3346,7 +3430,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
       hp.stride=stride;hp.camera=hair_record.channel;
       float bounded{};std::memcpy(&bounded,data+188,4);hp.bounded=bounded==1.0f;
       if(s.hair_bounds_off>UINT32_MAX || s.hair_bounds_size>UINT32_MAX ||
-         !alpha_native_hair_bounds(fd.rec,uint32_t(s.hair_bounds_off)))return false;
+         !alpha_native_hair_bounds(fd.rec,uint32_t(s.hair_bounds_off))){split_reset(now);return false;}
       s.hair_push=hp;hair_bounds_work.push_back({hp,false});
     }
     dyn_builds.push_back({&s, fd.soup_off, fd.prims, refit,hp, omm_want, omm_entry ? omm_entry->tris : 0u, stride});
@@ -3805,7 +3889,10 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
       VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
       (casc_refit_on ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0);
   if (casc) {
-    casc_refit = casc_refit_on && g_casc_as.as && g_casc_sig == cap.cascade_sig && g_casc_tris == cap.cascade_tris &&
+    // A recording the game dropped never built (or refitted) g_casc_as: no refit reads it and no frame keeps it.
+    g_casc_proven = g_casc_proven || rec_submitted(g_casc_rec);
+    const bool casc_usable = cascade::blas_reusable(g_casc_as.as != VK_NULL_HANDLE, g_casc_proven ? kRecSubmitted : rec_state(g_casc_rec));
+    casc_refit = casc_refit_on && casc_usable && g_casc_sig == cap.cascade_sig && g_casc_tris == cap.cascade_tris &&
                  g_casc_wide_tris == cap.cascade_wide_tris &&
                  g_casc_update_scratch && g_casc_refits < uint32_t((std::max)(cfg_int("rt_cascade_rebuild_frames", 60), 1));
     bool ok = casc_refit, kept = false;
@@ -3820,7 +3907,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
       // its own origin, instead of no casters at all (user log 2026-11-20 16:47-16:48: 137 refusals of this BLAS during a
       // dolly, the sun shadows of those frames had no casters). Its build state (signature, triangle counts, update
       // scratch) stays the kept BLAS's, so a later refit never runs over another list; the next build retries the rebuild.
-      if (cfg_int("rt_cascade_keep_refused", 0) && g_casc_as.as && g_casc_origin_ok && have_cam) {
+      if (cfg_int("rt_cascade_keep_refused", 0) && casc_usable && g_casc_origin_ok && have_cam) {
         AsAlloc fresh;
         ok = as_create(sz.accelerationStructureSize, fresh, nullptr, 2,
                        "BLAS chunk for the cascade casters (previous BLAS kept this frame)");
@@ -3852,6 +3939,8 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
           (unsigned long long)g_casc_n_refit);
     if (ok) {
       casc_build = true;
+      g_casc_rec = rec;
+      g_casc_proven = false;
       g_casc_origin_ok = have_cam;
       for (int k = 0; k < 3; ++k) g_casc_origin[k] = cap.cascade_t[k] + build_cam[k];
     }
@@ -3926,7 +4015,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
     barrier(cmd,kXfer,VK_ACCESS_TRANSFER_WRITE_BIT,kCS,kRW);
   }
   for(const auto& work:hair_bounds_work){
-    if(!hair_status)return false;
+    if(!hair_status){split_reset(now);return false;}
     const VkDescriptorBufferInfo b[3]={{work.pool_source?g_pool.b:cap.xfb,0,work.pool_source?g_pool.size:cap.xfb_size},
                                      {g_pool.b,0,g_pool.size},{hair_status,hair_status_base,512}};
     VkWriteDescriptorSet w[3];for(uint32_t i=0;i<3;++i){w[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};w[i].dstBinding=i;w[i].descriptorCount=1;w[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;w[i].pBufferInfo=b+i;}
@@ -4156,9 +4245,13 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
       // Only verified meshes: a mesh still in probation may have a BLAS built from pool
       // data its extraction never wrote, and a compaction copy walks the BLAS's nodes.
       if (m.compacted || !m.compact_size || m.state != kReady || new_keys.count(key)) continue;
+      if (g_relocating_chunk >= 0 && m.as.chunk == g_relocating_chunk) continue;   // its BLAS is being moved
+      const auto step = vram_compact::compact_step(m.compact_size, m.as.size, now, m.compact_retry);
+      if (step == vram_compact::CompactStep::Wait) continue;
+      if (step == vram_compact::CompactStep::Settled) { m.compacted = true; continue; }
       AsAlloc c;
-      if (m.compact_size >= m.as.size || !as_create(m.compact_size, c, nullptr, 0, "BLAS chunk for a mesh compaction copy (kept uncompacted)")) {
-        m.compacted = true;   // nothing to gain, or no memory: keep the original
+      if (!as_create(m.compact_size, c, nullptr, 0, "BLAS chunk for a mesh compaction copy (kept uncompacted for now)")) {
+        m.compact_retry = now + vram_compact::kCompactRetry;   // no memory now: the original stays, tried again later
         continue;
       }
       VkCopyAccelerationStructureInfoKHR ci{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR};
@@ -4314,8 +4407,11 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
     else dd->vk.GetAccelerationStructureBuildSizesKHR(dd->device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &tbi, &cap_inst,
                                                       &tsz);
     if (!ensure_scratch((std::max)({scratch, tsz.buildScratchSize, tsz.updateScratchSize}))) {
-      g_failed = true;
-      log("[bvh] scratch allocation failed (%llu MB); the split is off", (unsigned long long)(scratch >> 20));
+      const uint64_t delay = g_fail.fail(now);
+      log("[bvh] scratch allocation failed (%llu MB); the split is off for %llu frames, the legacy build takes over",
+          (unsigned long long)(scratch >> 20), (unsigned long long)delay);
+      for (Swap& s : batch.swaps) as_destroy(s.c);   // recorded copies nothing will read
+      split_reset(now);
       return false;
     }
     for (size_t i = 0; i < infos.size(); ++i) {
@@ -4627,6 +4723,7 @@ bool bvh_build(VkCommandBuffer cmd, const RtCapture& cap, void (*stamp)(VkComman
   stamp(cmd, 3);
   const size_t batch_swaps = batch.swaps.size();
   if (n_status || !batch.swaps.empty()) g_batches.push_back(std::move(batch));
+  g_fail.ok();
 
   {
     uint32_t n_new_dyn = 0;
@@ -5176,6 +5273,11 @@ void bvh_on_present() {
     g_groom_st = GroomStats{}; g_groom_stats_start = now;
     for (double& v : g_phase_ms) v = 0; g_phase_n = 0;
   }
+  pool_copies_poll(now);
+  // After a failed allocation: try the split again once the delay passed and the guard has room for a BLAS chunk.
+  if (g_fail.failed && now >= g_fail.until && vram_fits(vram_guard::kAsChunks, VkDeviceSize(cfg_int("rt_mesh_chunk_mb", 64)) << 20) &&
+      g_fail.retry(now))
+    log("[bvh] frame %llu: the split is tried again after its allocation failure (try %u)", (unsigned long long)now, g_fail.count);
   pool_repack_poll(now);
   // Ranges of evicted meshes and slots, once no frame in flight can use them:
   // the GPU must have finished frame + 2 (as defer_tick), not just 6 presents
@@ -5291,6 +5393,8 @@ void bvh_on_present() {
         it->second.as = s.c;
       } else {
         as_destroy(s.c);             // never written (or the mesh is gone)
+        // The mesh still has its original BLAS and its compacted size: the copy is recorded again.
+        if (!s.relocation && it != g_meshes.end() && it->second.gen == s.gen) it->second.compacted = false;
       }
     }
     if (!b.swaps.empty() || (!done && !b.jobs.empty()))

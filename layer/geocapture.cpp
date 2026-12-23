@@ -28,6 +28,7 @@
 // triangles are rasterised on the CPU and compared with the frame's own depth
 // buffer, and the world-space triangle normals with the G-buffer normals.
 #include "host.h"
+#include "../common/path_encoding.h"
 #include "cpu_detail.h"
 #include "hit_material.h"
 #include "../common/native_hit_writes.h"
@@ -383,6 +384,7 @@ RtDropLog g_drop;
 std::mutex g_cap_mu;
 Capture g_cap;                 // the readback capture (one per trace)
 Capture g_scratch;             // the device-memory capture (the RT scene source)
+capture_budget::AbandonedCapture g_scratch_abandoned;
 std::atomic<bool> g_submit_wanted{false};
 
 // An effects pass of the emissive capture (D-EM, emissive.cpp): CmdState::geo holds
@@ -827,7 +829,7 @@ struct Raster {
 void png_thread(std::vector<std::pair<std::string, std::vector<uint8_t>>> imgs, uint32_t w, uint32_t h) {
   std::thread([&] {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    for (auto& [path, rgb] : imgs) write_png(std::wstring(path.begin(), path.end()), w, h, rgb);
+    for (auto& [path, rgb] : imgs) write_png(paths::wide(path), w, h, rgb);
     if (SUCCEEDED(co)) CoUninitialize();
   }).join();
 }
@@ -2164,6 +2166,14 @@ void geo_pass_before(VkCommandBuffer cmd, CmdState* s) {
   bool xfb = false;
   if (g_on) {
     std::lock_guard<std::mutex> lock(g_cap_mu);
+    if (g_scratch_abandoned.take(g_scratch.state == 1)) {
+      g_scratch.state = 0;
+      static bool logged = false;
+      if (!logged)
+        log("[geo] frame %llu: the command buffer of the RT scene capture of frame %llu was dropped inside its pass; the "
+            "capture starts over (logged once)", (unsigned long long)frame_index(), (unsigned long long)g_scratch.record_frame);
+      logged = true;
+    }
     if (gbuf && trace_recording() && s->tracing && g_cap.state == 0 && frame_index() >= trace_start_frame() + 1 &&
         cfg_hot(CfgHot::geo_capture)) {
       if (start_capture(g_cap, true, s->pass.width, s->pass.height)) {
@@ -2177,6 +2187,7 @@ void geo_pass_before(VkCommandBuffer cmd, CmdState* s) {
     } else if (g_scratch.state != 1 && rt_src && rt_capture_wanted()) {
       if (start_capture(g_scratch, false, s->pass.width, s->pass.height)) {
         g_scratch.cmd = cmd;
+        g_scratch_abandoned.started();
         if(cfg_int("rt_capture_elastic",0))g_scratch.rec=bvh_rec_register(cmd);
         g_scratch.rt = rt_src && rt_capture_wanted();
         g_scratch.split = g_scratch.rt && bvh_split_wanted();
@@ -2235,7 +2246,7 @@ void geo_pass_ending(VkCommandBuffer cmd, CmdState* s) {
 // everything that did not make it into the RT soup as it should.
 void rt_capture_stats(const Capture& c) {
   if (c.discard_filter && c.record_frame % uint64_t(stats_period(unsigned((std::max)(cfg_int("rt_timing_frames", 300), 30)))) == 0)
-    log("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
+    log_stats("[rt-capture] discard filter 1 frame %llu skipped %llu always-discard draws",
         (unsigned long long)c.record_frame, (unsigned long long)c.discard_skipped);
   g_alpha_demand_prev = c.alpha_demand;
   // In the opt-in material/Hair streams, capacity-forced alpha fallbacks must not
@@ -2705,8 +2716,10 @@ void geo_post_draw(VkCommandBuffer cmd, CmdState* s) {
 }
 
 // The command buffer is begun again, reset or freed with an effects pass still open (its
-// recording is never submitted): its EmPass is freed (geo_pass_after never runs for it).
+// recording is never submitted): its EmPass is freed (geo_pass_after never runs for it). The RT scene capture is
+// marked abandoned: the next source pass starts it over. Called with the command table locked: no capture lock here.
 void geo_cmd_discard(CmdState* s) {
+  if (geo_capture(s) == &g_scratch) { g_scratch_abandoned.discard(); s->geo = {}; return; }
   if (!geo_is(s, GeoKind::Em)) return;
   delete geo_empass(s);
   s->geo = {};

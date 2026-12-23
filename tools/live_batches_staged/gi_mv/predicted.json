@@ -1,0 +1,19 @@
+{
+  "_rule": "Prepared BEFORE any run (AGENTS.md), 2026-12-23, branch claude/h3-gi. STAGED, not queued, not authorized.",
+  "questions": {
+    "1": "In normal play, do the GI and the reflections run without motion vectors (has_mv 0)?",
+    "2": "Does gi_mv_copy=1 give them the motion vectors in every frame, at an unchanged image at rest and a negligible cost?"
+  },
+  "evidence": "push.bin of all 10 stored replay packs has has_mv 0 and velocity bound to the normals (the fallback). 241 stored frame.json: the velocity pass runs before the lighting on the GPU; one velocity image per level serves all frames (0 interleaved image ranges in 33 sessions), so the image was never the problem: the CPU records the lighting before the velocity pass of its frame, and the test asked for 'recorded this frame'.",
+  "noise_rule": "Every threshold is the OFF repeat of the same run (off-b against off-a) plus the floors of tools/live_batches/sane_gates.py (cost max(0.1 ms, 1%), energy 0.5%).",
+  "predicted": {
+    "has_mv_off": "'gi: motion vectors (120 frames, gi_mv_copy 0)': has_mv 1 on 0 to 5 of 120, velocity pass recorded last frame on the rest. If it is near 120 instead, the diagnosis is wrong and the key is useless: remove it.",
+    "has_mv_on": "gi_mv_copy 1: has_mv 1 on 120 of 120 in every static and pan window.",
+    "energy": "Static, exposure held: the ON float mean is within the OFF pair's range plus 0.5% (a static surface reprojects to its own pixel). In the pans the mean may differ: not judged.",
+    "cost": "rt passes, GI and reflection GPU ms: no difference beyond noise plus floor (one texture load per hit on screen; none added to the passes). The copy itself is outside these lines: 11 MB, bounded by the 0.026 ms median measured for the FG copy of the same image plus depth (TRACK_B_FG).",
+    "image": "The PNG traces of the pan windows show less displaced bounce light and on-screen reflection along moving edges. For the eye only: two pans never match pixel for pixel.",
+    "pack": "The pack of phase pack-on (camera moving) has has_mv 1 in push.bin and a velocity plane that differs from the normals. It is the input for an offline A/B of the moving frame.",
+    "faults": "0: no VK_ERROR, no crash, no core fault, no nonfinite."
+  },
+  "decision": "Predictions 1, 2, energy and cost hold: propose gi_mv_copy=1 for the presets that run the GI, with a liveness row on 'has_mv 1 on', after the user has looked at a pan. Energy at rest moves: the reprojection is wrong at rest, the key stays off."
+}

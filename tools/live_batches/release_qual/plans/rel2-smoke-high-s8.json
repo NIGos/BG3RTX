@@ -33,7 +33,7 @@
       "\\[rt\\] scene wait: \\d+ frames, .*got this frame's scene, 0 timeouts",
       "\\[mem\\] ours \\(window\\): .*\\(within budget\\); guard (normal|LOW)",
       "gi: GPU cost [0-9.]+ ms/frame",
-      "\\[vt alpha\\].*"
+      "\\[vt alpha\\] [1-9][0-9]* masks loaded from .*vt_alpha \\([0-9.]+ MB BC4\\)"
     ],
     "wait_log_timeout": 10
   },

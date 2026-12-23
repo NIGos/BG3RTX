@@ -349,10 +349,12 @@ minutes, with more than 7 minutes of frame generation in the last one.
 | `fg` | 0 | 0 = off (Streamline is not loaded at all), 2 / 3 / 4 = 2x / 3x / 4x. 0 to 2+ needs a restart; 2, 3, 4 and 0 switch live once Streamline is loaded |
 | `sl_dev` | 0 | 1 loads the development DLLs from `bin\sl_dev` |
 | `sl_verbose` | 0 | Streamline verbose logging, into `bg3rtx.log` and `sl_logs\sl.log` |
-| `fg_game_ngx` | 2 | what the game's own NGX init does. 2 = it shares Streamline's NGX instance, 1 = blocked (the game falls back to TAA), 0 = untouched (broken, see below) |
-| `reflex` | 1 | 0 = off, 1 = low latency, 2 = low latency + boost. Reflex/PCL markers are always sent, because DLSS-G needs them |
+| `fg_game_ngx` | 2 | what the game's own NGX init does. 2 = it shares Streamline's NGX instance, 1 = blocked (the game falls back to TAA), 0 = untouched (broken, see below). Where DLSS-G is not supported (GPU, driver, OS) Streamline never initialises NGX, so with 2 the game's own Init and Shutdown run there (`common/sl_init_trigger.h` `ngx_owner`) |
+| `reflex` | 1 | 0 = off, 1 = low latency, 2 = low latency + boost. Reflex/PCL markers are always sent, because DLSS-G needs them. With `fg=0`, or where DLSS-G is not supported, Reflex does nothing unless `reflex_without_fg=1` |
+| `reflex_without_fg` | 0 | experimental, restart: 1 loads Reflex and PCL without DLSS-G when `fg=0` (NGX untouched), and keeps Reflex where DLSS-G is not supported. The swapchain then goes through Streamline's proxies. Not qualified live |
 | `fg_stable_frames` | 30 | frames with valid inputs, and no tagged image destroyed, before DLSS-G switches on |
 | `fg_native_of` | 1 | 1 = native optical-flow queue, 0 = interop mode |
+| `fg_game_reset` | 0 | live: 1 sets `Constants::reset` on the present whose upscaler evaluate carried the game's NGX `Reset=1`. The log line `game camera reset #N` shows with either value when the game signals one |
 | `fg_only_interpolated` | 0 | present only generated frames (`eShowOnlyInterpolatedFrame`) |
 | `fg_menu_detect` | 1 | DLSS-G's full-screen menu detection (uses the UI tag) |
 | `fg_ui_recompose` | 0 | user interface recomposition (see [Known issues](#known-issues)) |
@@ -475,7 +477,7 @@ The image ids change between runs, so every input is found by its pass signature
 | tag | source | format / size |
 |---|---|---|
 | depth | depth attachment of the motion-vector pass (first fs `788dfdf60d8ed4cd`). The layer creates its own depth-only view | D24S8, render res |
-| motion vectors | colour attachment 0 of that pass | RG16F, render res (the game keeps three in rotation) |
+| motion vectors | colour attachment 0 of that pass | RG16F, render res (one image per level; the game replaces it when it recreates its render targets, not every frame) |
 | hudless | the pass that draws into a swapchain image (the UI composite): the non-RGBA8 output-sized image in its set 1. With HDR10 output that is fs `046c6949`, binding 1. SDR output uses another shader (`d16f63d8`), so images are classified by size and format, not by shader | RGB10A2, 3840x1600 |
 | UI colour + alpha | the same pass: the RGBA8 output-sized image in set 1 | RGBA8, 3840x1600 |
 | backbuffer | extent only (Streamline owns the swapchain) | |

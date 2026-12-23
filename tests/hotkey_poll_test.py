@@ -50,7 +50,13 @@ int main(int argc, char** argv) {
     if (ab_poll_hotkey() || hair_toggles != 1) return 12;          // still held: no second edge
     held = false; if (ab_poll_hotkey()) return 13;
     held = true; if (!ab_poll_hotkey()) return 14;                 // pressed again: on
-    return hair_toggles == 2 && g_hair_override == 1 && !g_hair_off ? 0 : 15;
+    if (hair_toggles != 2 || g_hair_override != 1 || g_hair_off) return 15;
+    // The same press while another window has the focus does nothing.
+    held = false; if (ab_poll_hotkey()) return 16;
+    focused_window = false; held = true; if (ab_poll_hotkey() || hair_toggles != 2) return 17;
+    held = false; if (ab_poll_hotkey()) return 18;
+    focused_window = true; held = true;
+    return ab_poll_hotkey() && hair_toggles == 3 ? 0 : 19;
   }
   // The same held key on two queues must produce exactly one bypass transition.
   if (nr_toggles != 1 || g_nr_bypass != 1 || changed_polls != 1 || hair_toggles != 0) return 1;
@@ -83,6 +89,8 @@ void QueryPerformanceFrequency(LARGE_INTEGER* p) { p->QuadPart = 1000000; }
 int GetAsyncKeyState(int key) {
   return held && (key == VK_CONTROL || key == VK_SHIFT || key == held_key) ? 0x8000 : 0;
 }
+std::atomic<bool> focused_window{true};
+bool game_has_focus() { return focused_window; }
 uint64_t frame_index() { return 1; }
 std::mutex g_cfg_mu;
 settings::Map g_cfg;

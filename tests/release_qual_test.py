@@ -160,6 +160,35 @@ class FinalReleaseTests(unittest.TestCase):
                 self.assertEqual(flow.launch_problems(job, budget), [])
                 self.assertLessEqual(120+budget['seconds']+budget['expected_readiness_seconds'], 300)
 
+    def test_analyzer_fails_a_cost_rise_and_explains_a_drop(self):
+        # hunt 3 T2: the analyzer always said REVIEW_REQUIRED with exit 0, whatever the numbers were.
+        from copy import deepcopy
+        from tools.live_batches.release_qual import analyze_final as af
+        reference = flow.read(af.REFERENCE)
+        for name, ref in reference['jobs'].items():
+            self.assertGreaterEqual(len(ref['runs']), 2, name)
+            run = dict(job=name, energy=[dict(luminance=e) for e in ref['energy'][-1]], gpu_costs={
+                w: {p: dict(median_ms=v[-1]) for p, v in passes.items()} for w, passes in ref['gpu_costs'].items()})
+            window = next(w for w in run['gpu_costs'] if w.endswith('static-a'))
+            def judged(change=None):
+                r = deepcopy(run)
+                if change:
+                    change(r)
+                with redirect_stdout(io.StringIO()):
+                    return af.report(r, reference), r['status'], [v[0] for v in r['verdicts']]
+            with self.subTest(job=name):
+                self.assertEqual(judged(), (0, 'REVIEW_REQUIRED', []))
+                def add(p, d):
+                    return lambda r: r['gpu_costs'][window][p].__setitem__('median_ms', r['gpu_costs'][window][p]['median_ms'] + d)
+                self.assertEqual(judged(add('GI trace', 2))[:2], (1, 'FAIL'))
+                self.assertEqual(judged(add('GI trace', -4)), (0, 'REVIEW_REQUIRED', ['EXPLAIN']))
+                self.assertIn('EXPLAIN', judged(add('RR', .5))[2])
+                self.assertEqual(judged(lambda r: r['gpu_costs'][window].pop('RT'))[2], ['EXPLAIN'])
+                self.assertEqual(judged(lambda r: r['energy'][0].__setitem__('luminance', .9 * r['energy'][0]['luminance']))[2],
+                                 ['EXPLAIN'])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(af.report(dict(job='unknown', gpu_costs={}, energy=[]), reference), 1)
+
     def test_energy_joins_pre_post_colour_and_rejects_nonfinite(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)

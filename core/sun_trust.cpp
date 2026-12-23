@@ -186,13 +186,17 @@ bool sunt_begin(VkCommandBuffer cmd, SunTrustFrame* f, bool have_cam2) {
     }
   } else {
     g_vol.clear();
+    g_last_query[0] = 1e30f;   // query again as soon as the roofs are back: with an empty list nothing counts as roofed
   }
   ++g_calls;
   // Without the roofs (no database, level unknown, or no camera yet), nothing may be
   // trusted unless rt_sun_roofs=0 says so: interiors would leak.
   const bool active = replace && have_cam2 && (roofs || !want_roofs);
   uint32_t flags = (active ? kFReplace : 0u) | (roofs ? kFRoofs : 0u) |
-                   (host->cfg_int("rt_sun_offscreen", 1) ? kFOffscreen : 0u) | kFStats;
+                   (host->cfg_int("rt_sun_offscreen", 1) ? kFOffscreen : 0u) |
+                   // The counters feed only the "sun stats" / "sun check" lines, and force the roof test on every
+                   // traced pixel (rt_shadow.hlsl roof_read): run them only while those lines can print.
+                   (bg3::logging::stats_enabled(host->cfg_int) ? kFStats : 0u);
   // The roof volumes always gate the replace, with rt_cascade_casters too (the casters only
   // add occluders; trusting them leaked the sun through alpha-tested shutters, TRACK_D 6.7).
   const uint32_t n = uint32_t(g_vol.size());

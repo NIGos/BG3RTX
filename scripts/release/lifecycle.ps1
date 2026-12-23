@@ -230,7 +230,7 @@ try {
     foreach ($name in @('lifecycle.ps1','unins000.exe','unins000.dat','unins000.msg')) { $null = Under $support $name }
     if ((Test-Path -LiteralPath $support) -and (-not $state -or $state.owner -ne 'inno')) { throw 'Unowned setup-support directory; choose another destination.' }
   }
-  $settings = @('bg3rtx_user.ini','bg3rtx_launcher.ini')
+  $settings = @('bg3rtx_user.ini','bg3rtx_launcher.ini','bg3rtx_ui.ini')
   $old = @(); $next = @(); $legacy = $false
   if ($state) { $old = @($state.files) }
   elseif (Test-Path -LiteralPath (Under $dst '.bg3rtx_install')) {
@@ -283,6 +283,13 @@ try {
     $cache = Safe (Join-Path $env:LOCALAPPDATA 'BG3RTX\shader_cache')
     $cacheFiles = @(CacheLeaves $cache)
     Write-Host "Explicit cache removal: $($cacheFiles.Count) files, $(($cacheFiles | ForEach-Object { (Get-Item -LiteralPath $_).Length } | Measure-Object -Sum).Sum) bytes."
+    # The settings window's browser data, and the launcher's copy of the player's DLSS 5 file when its log names this
+    # very file (never one put there by hand). Both can be made again.
+    $cacheFiles += @(CacheLeaves (Safe (Join-Path $env:LOCALAPPDATA 'BG3RTX\WebView2')))
+    $dlss5 = 'bin\sl\nvngx_dlssnr.dll'; $dlss5File = Under $dst $dlss5; $dlss5Log = Under $dst 'bg3rtx.dlss5-runtime.log'
+    if ($dlss5 -notin $rels -and (Test-Path -LiteralPath $dlss5File -PathType Leaf) -and (Test-Path -LiteralPath $dlss5Log)) {
+      if (Select-String -LiteralPath $dlss5Log -Quiet -Pattern "DLSS5 staged byte-identical .* sha256=$(Hash $dlss5File)") { $cacheFiles += $dlss5File }
+    }
   }
   $txn = 'txn-' + [Guid]::NewGuid().ToString('N')
   $area = Safe (Join-Path $store $txn)
@@ -335,6 +342,6 @@ try {
     throw
   }
   # Cache is disposable and outside the rollback set. Never recurse-delete directories.
-  foreach ($p in $cacheFiles) { DeleteFile $p }
+  foreach ($p in $cacheFiles) { try { DeleteFile $p } catch { Write-Warning "Kept: $p ($_)" } }
   Write-Host "$Action complete. Settings/reports retained unless explicitly selected. Backups: $store"
 } finally { $lock.Dispose() }

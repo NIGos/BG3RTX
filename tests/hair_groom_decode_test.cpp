@@ -5,10 +5,29 @@
 #include <cstdlib>
 #include <mutex>
 #include <vector>
+#include <windows.h>
 using namespace bg3::hair_groom;
 static unsigned checks;
 static void check(bool ok) { ++checks; if (!ok) { std::fprintf(stderr, "groom decode check %u failed\n", checks); std::exit(1); } }
+// A groom file another program holds for a moment (the converter's replace, a virus scan) is waited for by the worker only.
+static void locked_file() {
+  char dir[MAX_PATH], path[MAX_PATH];
+  GetTempPathA(MAX_PATH, dir);
+  GetTempFileNameA(dir, "hgd", 0, path);
+  HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  check(h != INVALID_HANDLE_VALUE);
+  check(!open_retry(path, 1));                       // the scene build never waits
+  std::thread release([h] { Sleep(150); CloseHandle(h); });
+  FILE* f = open_retry(path, 20);
+  release.join();
+  check(f != nullptr);
+  std::fclose(f);
+  DeleteFileA(path);
+  const ULONGLONG t = GetTickCount64();
+  check(!open_retry(path, 20) && GetTickCount64() - t < 1000);   // missing: no wait
+}
 int main() {
+  locked_file();
   using Slots = DecodeSlots<int, std::vector<int>>;
   using Ask = Slots::Ask;
   Slots s;

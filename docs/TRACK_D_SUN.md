@@ -78,6 +78,8 @@ longer occurs). The log prints every 600 frames `sun stats (...)`: traced/lit pi
 share of "game dark & traced lit" pixels that were replaced, partly replaced, kept by
 roofs, kept off screen, the mean brightening, the roof query radius with the farthest
 roof-tested pixel, and the frames over `kSunMaxVolumes`.
+The counters run only while statistics can print (`common/log_stats.h`): they force the roof test on every traced
+pixel, which the release profile skips where its answer cannot change the mask.
 
 ### 12.2 In-frame A/B (`rt_debug=7`, `sun check` log line)
 

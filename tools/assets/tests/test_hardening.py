@@ -191,7 +191,19 @@ class Extraction(unittest.TestCase):
                     ([],[SimpleNamespace(kind='lighting',resources=['missing'],level=0,map_key='trigger')],[]),
                     ([],[],[SimpleNamespace(captures=[SimpleNamespace(lighting='missing')],trigger_lighting='')])):
                 with self.assertRaisesRegex(ValueError,'missing'):
-                    build._validate_presets(worlds,triggers,captures,{},messages.append)
+                    build._check_references(worlds,triggers,captures,{},1,messages.append)
+                self.assertEqual(build._check_references(worlds,triggers,captures,{},0,messages.append)['missing_presets'],1)
+
+    def test_dangling_references_are_counted_not_fatal(self):
+        # The game's own data has 1156 dangling trigger links and 237 absent presets (Patch 8, Hotfix 11).
+        trigger=lambda level,key,links: SimpleNamespace(kind='room',links=links,resources=[],level=level,map_key=key)
+        messages=[]
+        stats=build._check_references([SimpleNamespace(lighting='known',atmosphere='gone')],
+            [trigger(0,'a',['b','gone']),trigger(0,'b',[]),trigger(1,'c',['b'])],[],{'known':0},0,messages.append)
+        self.assertEqual(stats['unresolved_trigger_links'],2)
+        self.assertEqual(stats['unresolved_trigger_links_by_kind'],{'room':2})
+        self.assertEqual(stats['missing_preset_ids'],['gone'])
+        self.assertIn('2 unresolved trigger links',messages[0])
 
 
 class DeterministicBuild(unittest.TestCase):

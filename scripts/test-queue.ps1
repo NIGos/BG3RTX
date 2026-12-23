@@ -685,7 +685,7 @@ function Run-Job($file) {
         $lines += @($liveOut | Where-Object { $_ -match '^(liveness |  DEAD )' } | Select-Object -First 8)
         if ($job.liveness -eq 'gate') {
           if (-not $liveness) { $missing += 'liveness check did not run' }
-          elseif ($liveExit -ne 0) { $missing += @('liveness: ' + (@($liveOut | Where-Object { $_ -match '^  DEAD ' } | Select-Object -First 4) -join ' ; ')) }
+          elseif ($liveExit -ne 0) { $missing += @('liveness: ' + (@($liveOut | Where-Object { $_ -match '^  (DEAD|UNPROVEN) ' -and $_ -notmatch 'scene precondition not met' } | Select-Object -First 4) -join ' ; ')) }
         }
       }
     }
@@ -836,9 +836,17 @@ $idle = Get-Date
 try {
   while ($true) {
     if (-not $DryRun -and -not $script:sess -and (Test-SelfChanged)) {
+      # A receipt is bound to the runner that consumed it: a new runner would refuse, and archive, every job still
+      # pending under it (queue-permission.ps1). Stop and leave them pending for a new authorization.
+      if (@($script:permissionStates).Count) {
+        $script:lastRefusal = 'runner stopped: test-queue.ps1 changed after an authorization was used; pending jobs were left in place and need a new runner session and receipt'
+        "- $script:lastRefusal" | Write-Record $md
+        break
+      }
       "- runner: test-queue.ps1 changed, restarting on the new version" | Write-Record $md
-      Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass",
-        "-File", "`"$selfPath`"", "-IdleExitSec", $IdleExitSec
+      $again = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$selfPath`"", "-IdleExitSec", $IdleExitSec)
+      if ($PermissionSession) { $again += @("-PermissionSession", "`"$PermissionSession`"") }
+      Start-Process powershell -WindowStyle Hidden -ArgumentList $again
       break
     }
     $next = Get-NextJob
@@ -851,7 +859,13 @@ try {
     $file = Move-Item $next.FullName (Join-Path $running $next.Name) -PassThru
     try { Run-Job $file }
     catch {
-      "- job error: $($_.Exception.Message)" | Write-Record $md
+      $why = $_.Exception.Message
+      # The JSON record too: requires_success_of reads the last one, and an older success must not answer for this run.
+      $name = try { [string](Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json).name } catch { '' }
+      if (-not $name) { $name = $file.BaseName }
+      [ordered]@{job=$name;run=0;start=(Get-Date -Format s);sec=0;valid=$false;completed=$false;outcome="JOB ERROR: $why"} |
+        ConvertTo-Json -Compress | Write-Record $jsonl
+      "- job error: $why" | Write-Record $md
       Stop-Session "job error"
     }
     Move-Item $file.FullName (Join-Path $done $file.Name) -Force

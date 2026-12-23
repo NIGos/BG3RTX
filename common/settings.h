@@ -216,7 +216,7 @@ inline constexpr Knob kKnobs[] = {
     {"2x", "2x", kCapFg, {{"fg", "2"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart},
     {"3x", "3x", kCapMfg, {{"fg", "3"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart},
     {"4x", "4x", kCapMfg, {{"fg", "4"}}, {{"reflex", 1}}, {}, false, false, false, Apply::Restart}},
-   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Generated frames make motion smoother but do not raise the rendered frame rate."},
+   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Needs NVIDIA Reflex On or On + Boost. Turning it on or off needs a game restart; switching between 2x, 3x and 4x applies while you play. Windows must have hardware-accelerated GPU scheduling on (Settings > System > Display > Graphics); without it no frames are generated. Generated frames make motion smoother but do not raise the rendered frame rate."},
 
   {"rt_intensity", "Mod lighting strength",
    "Blends indirect lighting, local shadows and reflections toward the game's original appearance at lower values.",
@@ -234,7 +234,7 @@ inline constexpr Knob kKnobs[] = {
    {{"off", "Off", 0, {{"reflex", "0"}}, {}, {}, false, false, false, Apply::Live},
     {"on", "On", 0, {{"reflex", "1"}}, {}, {}, false, false, false, Apply::Live},
     {"boost", "On + Boost", 0, {{"reflex", "2"}}, {}, {}, false, false, false, Apply::Live}},
-   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Frame Generation needs On or On + Boost."},
+   {}, {1, 1, 1, 1}, false, {}, false, "Performance", {}, "Works only while Frame Generation is on, and Frame Generation needs On or On + Boost."},
 
   // M5 water chain (docs/PLAN_M5_WATER.md "Promotion": m5_promotion passed at S8, Flymm and camp, 11-01): Advanced,
   // before the Experimental section; "+ Refraction" in Ultra, Off elsewhere. The compose levels patch the
@@ -483,7 +483,9 @@ inline constexpr Knob kKnobs[] = {
    "Less smearing and fewer trails behind moving RTX Hair.",
    Kind::Choice, Apply::Restart, "Restart the game to turn on; turns off while playing", false,
    {{"off", "Off", 0, {{"rt_hair_mv_card", "0"}}, {}, {}, false, false, false, Apply::Live},
-    {"on", "On", kCapRayQuery | kCapLinearSweptSpheres, {{"rt_hair_mv_card", "2"}}, {}, {}, false, false, false, Apply::Restart}},
+    // No linear swept spheres here: RTX Hair itself needs them, and without RTX Hair this key does nothing. Asking for
+    // them made High and Ultra unplayable from the launcher on every GPU before RTX 50 (hunt3 P1).
+    {"on", "On", kCapRayQuery, {{"rt_hair_mv_card", "2"}}, {}, {}, false, false, false, Apply::Restart}},
    {}, {0, 0, 1, 1}, false, {}, false, "Lighting", {},
    "Only changes RTX Hair. Each strand follows the motion of the hair it belongs to, so old hair is no longer dragged behind moving heads. On in High and Ultra. Turning it on needs a game restart; turning it off applies while you play. To see it, watch a character walk or turn the camera."},
 
@@ -660,6 +662,13 @@ inline constexpr Knob kKnobs[] = {
     {"sign_check", "Opposite sign (check)", kCapDlss, {{"rr_post_jitter_align", "2"}}, {{"rr", 1}}, {}, true, false, false, Apply::Live},
     {"no_shift", "No jitter shift (check)", kCapDlss, {{"rr_post_jitter_align", "3"}}, {{"rr", 1}}, {}, true, false, false, Apply::Live}},
    {}, {0, 0, 0, 0}, true, {}, true, "Advanced", {}, "r3-core: the non-temporal output grade samples the jittered depth of field and bloom images at uv + jitter, as the temporal one does. Opposite sign is the sign check for both. Look at hair over a blurred background in Test Dialogue3 on High."},
+
+  {"exp_gi_mv_copy", "Motion-following bounce light",
+   "Experimental: indirect light and reflections read the previous frame where each surface really was, so they should trail less while the camera or objects move. Unqualified.",
+   Kind::Choice, Apply::Live, "live", true,
+   {{"off", "Off", 0, {{"gi_mv_copy", "0"}}, {}, {}, false, false, false, Apply::Live},
+    {"on", "On", kCapDlss, {{"gi_mv_copy", "1"}}, {{"gi", 2}}, {}, false, false, false, Apply::Live}},
+   {}, {0, 0, 0, 0}, true, {}, true, "Advanced", {}, "h3-gi: the core copies the game's motion vectors at the end of the velocity pass, so the lighting has them although it is recorded earlier. Look at coloured bounce light and reflections while turning the camera. The image at rest is unchanged."},
 
   {"exp_rt_sun_overlap", "Sun shadows beside the GI trace",
    "Experimental: traces the ray-traced sun shadows at the same time as the indirect light instead of after it. Same image; may save a little GPU time. Unqualified.",
@@ -840,6 +849,7 @@ inline constexpr KV kDefaults[] = {
     {"gi_strength", "1.0"},
     {"gi_ao", "1.0"},
     {"gi_history", "0.1"},
+    {"gi_mv_copy", "0"},
     {"gi_debug", "0"},
     {"geo_capture", "0"},
     {"geo_timing", "0"},
@@ -1132,6 +1142,7 @@ inline constexpr KV kDefaults[] = {
     {"rr_spec_hit_distance", "1"},
     {"fg", "2"},
     {"reflex", "1"},
+    {"reflex_without_fg", "0"},
     {"fps_cap", "0"},
     {"se_unhook", "1"},
     {"rt_order_trace", "0"},
@@ -1162,6 +1173,7 @@ inline constexpr KV kDefaults[] = {
     {"fg_tag_hudless", "1"},
     {"fg_tag_ui", "1"},
     {"fg_letterbox", "1"},
+    {"fg_game_reset", "0"},
     {"fg_ui_pq", "0"},
     {"rt_stats_period_frames", "0"},
     {"rt_stats_reset", "0"},
@@ -1255,7 +1267,7 @@ inline bool key_change_needs_restart(const std::string& key, const std::string& 
   if (from == to) return false;
   if (key == "dlss5_nr" || key == "dlss5_nr_runtime") return true;
   // Vulkan extension/feature enablement is immutable for the device lifetime.
-  if (key == "fg_present_metering") return true;
+  if (key == "fg_present_metering" || key == "reflex_without_fg") return true;
   // core/gi.cpp initialize_hair_origin persists the startup reservation across core reloads.
   if (key == "rt_hair_physical_origin") return std::atoi(from.c_str()) == 0 && std::atoi(to.c_str()) != 0;
   // Scene handout: the update-after-bind set 1 layout and its device features exist only when the key is on at device
@@ -1516,6 +1528,26 @@ inline bool resolve_derived(Map& m) {
   it->second = consumer ? "1" : "0";
   return true;
 }
+
+// A choice that needs the ray-traced scene while nothing builds it (Low plus Water lighting or RTX Hair): it is stored
+// but has no effect yet. The launcher says so instead of showing a plain On.
+inline bool waits_for_scene(const Knob& k, int c, Map effective) {
+  if (k.kind != Kind::Choice || c <= 0 || c >= choice_count(k)) return false;
+  std::vector<const Choice*> todo{&k.choices[c]};
+  bool scene = std::string(k.id) == "rt_geometry";
+  for (size_t at = 0; at < todo.size() && !scene && at < size_t(kKnobCount); ++at)
+    for (const Need& n : todo[at]->need) {
+      if (!n.knob) continue;
+      if (std::string(n.knob) == "rt_geometry") { scene = true; break; }
+      for (const Knob& other : kKnobs)
+        if (std::string(other.id) == n.knob && other.kind == Kind::Choice) todo.push_back(&other.choices[n.min_choice]);
+    }
+  if (!scene || !effective.count("rt_build")) return false;
+  resolve_derived(effective);
+  return effective["rt_build"] == "0";
+}
+inline constexpr const char* kWaitsForScene =
+    "No effect yet: also set Sun shadows, Indirect lighting, Local light shadows or Reflections to a ray-traced level.";
 
 // The full merge the layer does: every layer in order, then derived values.
 inline Map merge_layers(const std::vector<const Map*>& layers, std::vector<std::string>* notes = nullptr) {
@@ -1859,6 +1891,38 @@ inline std::vector<int> lower_dependents(std::vector<int>& values, std::vector<i
   return changed;
 }
 
+// Values from a file that this GPU cannot run (a fresh package, a preset that gained a setting, a file from another
+// PC) go down to the highest choice it can, and what needs them goes down with them. Unmet needs of supported values
+// and hand-edited (-1) values are left alone. Returns the knobs it changed.
+inline std::vector<int> lower_unsupported(std::vector<int>& values, unsigned caps) {
+  std::vector<int> changed;
+  for (int i = 0; i < kKnobCount; ++i) {
+    const int c = values[i] > 0 ? clamp_choice(kKnobs[i], values[i], caps) : values[i];
+    if (c == values[i]) continue;
+    values[i] = c;
+    changed.push_back(i);
+  }
+  for (int i : lower_dependents(values, changed))
+    if (std::find(changed.begin(), changed.end(), i) == changed.end()) changed.push_back(i);
+  return changed;
+}
+
+// What refuses a change: only a choice the player turned up (`edited` above `before`) that the GPU cannot run or whose
+// need the resolved values `final` do not meet. A problem that was already in the file never blocks another change,
+// turning something Off, or Play.
+inline std::vector<std::string> refused_choices(const std::vector<int>& edited, const std::vector<int>& before,
+                                                const std::vector<int>& final, unsigned caps) {
+  std::vector<std::string> out;
+  for (int i = 0; i < kKnobCount; ++i) {
+    const Knob& k = kKnobs[i];
+    if (k.kind != Kind::Choice || edited[i] <= 0 || edited[i] <= before[i] || final[i] <= 0) continue;
+    std::string why = !choice_supported(k, final[i], caps) ? std::string(k.label) + " is unavailable on this GPU"
+                                                          : unmet_need(k, final[i], final);
+    if (!why.empty() && std::find(out.begin(), out.end(), why) == out.end()) out.push_back(why);
+  }
+  return out;
+}
+
 struct DependencyPreview {
   std::vector<int> values;
   std::vector<int> changed; // Every adjusted card, including transitive dependencies.
@@ -1953,18 +2017,20 @@ struct Gpu {
 // NVIDIA RTX generation as the marketing series: 20, 30, 40, 50 (0 unknown / not RTX).
 inline int nv_series(const Gpu& g) {
   if (g.vendor != 0x10DE || !g.ray_query) return 0;
-  // "GeForce RTX 4070 Ti", "RTX 5090 Laptop GPU": the first two digits.
+  // The PCI device id first: workstation names count differently ("Quadro RTX 5000" is Turing, "RTX 5000 Ada" is Ada).
+  if (g.device >= 0x2900) return 50;   // Blackwell and later
+  if (g.device >= 0x2600) return 40;   // Ada
+  if (g.device >= 0x2200) return 30;   // Ampere
+  if (g.device >= 0x2180 || (g.device >= 0x1F80 && g.device < 0x2000)) return 0;   // TU116, TU117: GTX 16, no RT cores
+  if (g.device >= 0x1E00) return 20;   // Turing
+  if (g.name.find("Quadro") != std::string::npos) return 20;   // no id: every Quadro RTX is Turing
+  // No known id: "GeForce RTX 4070 Ti", "RTX 5090 Laptop GPU": the first two digits.
   size_t at = g.name.find("RTX ");
   auto digit = [&](size_t i) { return i < g.name.size() && std::isdigit(static_cast<unsigned char>(g.name[i])); };
   if (at != std::string::npos && digit(at + 4) && digit(at + 5) && digit(at + 6) && digit(at + 7)) {
     int s = (g.name[at + 4] - '0') * 10;
     if (s >= 20) return s;
   }
-  // Workstation names (RTX A6000, RTX PRO): by PCI device id range.
-  if (g.device >= 0x2900) return 50;   // Blackwell
-  if (g.device >= 0x2600) return 40;   // Ada
-  if (g.device >= 0x2200) return 30;   // Ampere
-  if (g.device >= 0x1E00) return 20;   // Turing
   return 0;
 }
 

@@ -30,8 +30,12 @@ No raw floats, bursts, presented captures, shader dumps or redundant diagnostic 
 The energy trace supplies the stock-hair visual check too. Inspect cutout silhouettes/holes,
 Ultra water/edges, stock cards and face/neck shadows. Human review is still required.
 
-`predicted_final.json` freezes all gates, reference per-window numbers, shader-fix predictions
-and limitations. Reference costs come from rel1 20:58:53, rel3 21:03:04 and High rel2 12:13:05.
+Verdict (hunt 3, T2): `analyze_final.py` compares the run with `reference_final.json` (two or more runs of the current
+release profile; their spread is the noise) by the rules of `sane_gates.py`. A cost rise beyond noise plus floor FAILS
+(exit 1, so `post_gate` fails the run); a drop or an energy difference is EXPLAIN. `--rejudge <final.json>` judges a kept
+result again; `--make-reference <final.json>... --note <why>` replaces the table after a merged change moved a cost.
+
+`predicted_final.json` is the 2026-11-04 table (history; the analyzer no longer reads it). Reference costs come from rel1 20:58:53, rel3 21:03:04 and High rel2 12:13:05.
 Some historical windows have no complete RT/GI timer sample; no different view is substituted.
 Moving-view min/max values are observed ranges, not a statistical noise estimate. Record and
 explain deviations; do not invent a percentage tolerance or judge occluded frame time.

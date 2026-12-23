@@ -140,8 +140,10 @@ add_custom_command(TARGET VkLayer_bg3rtx POST_BUILD
 
 # Unit test of the inline-hook guard (layer/hookguard.cpp): mock Detours-style patches.
 add_executable(hookguard_test tools/hookguard_test.cpp layer/hookguard.cpp)
+add_test(NAME hookguard_test COMMAND hookguard_test)
 
-# Track D tools: offline check of the XFB shader patch.
+# Track D tools: offline check of the XFB shader patch over a folder of dumps (a tool, not a CTest: capture_stride_test
+# covers the patch).
 add_executable(xfb_patch_test tools/xfb_patch_test.cpp)
 # Track D cost probe: BLAS/TLAS builds over a captured scene.bin on its own device.
 add_executable(geo_blas_bench tools/geo_blas_bench.cpp)
@@ -269,6 +271,14 @@ add_test(NAME shader_cache_test COMMAND shader_cache_test ${CMAKE_SOURCE_DIR})
 add_executable(shader_prefetch_test tests/shader_prefetch_test.cpp layer/shader_cache.cpp)
 target_include_directories(shader_prefetch_test PRIVATE ${VULKAN_SDK}/Include)
 add_test(NAME shader_prefetch_test COMMAND shader_prefetch_test)
+# The layer below folders named with cp1252 (0), Cyrillic (1) and CJK (2) characters: common/path_encoding.h.
+add_executable(path_encoding_test tests/path_encoding_test.cpp layer/shader_cache.cpp)
+target_include_directories(path_encoding_test PRIVATE ${VULKAN_SDK}/Include)
+foreach(folder rules 0 1 2)
+  add_test(NAME path_encoding_${folder}_test COMMAND path_encoding_test ${folder} ${CMAKE_SOURCE_DIR})
+endforeach()
+add_executable(core_reload_test tests/core_reload_test.cpp)
+add_test(NAME core_reload_test COMMAND core_reload_test)
 add_executable(ls_exact_k_test tests/ls_exact_k_test.cpp)
 add_test(NAME ls_exact_k_test COMMAND ls_exact_k_test)
 add_executable(native_hair_receiver_test tests/native_hair_receiver_test.cpp)
@@ -384,7 +394,8 @@ target_link_libraries(bg3rtx_hairconv PRIVATE hairconv_core Cabinet)
 add_dependencies(bg3rtx_launcher bg3rtx_hairconv)
 add_executable(hairconv_test tests/hairconv_test.cpp)
 target_link_libraries(hairconv_test PRIVATE hairconv_core Cabinet)
-add_test(NAME hairconv_test COMMAND hairconv_test ${CMAKE_SOURCE_DIR}/tests/fixtures/hairconv)
+add_dependencies(hairconv_test bg3rtx_hairconv)   # it runs the converter in accented and Cyrillic folders
+add_test(NAME hairconv_test COMMAND hairconv_test ${CMAKE_SOURCE_DIR}/tests/fixtures/hairconv $<TARGET_FILE:bg3rtx_hairconv>)
 # --all inputs (roadmap 2f): synthetic LSPK v18 (LZ4 block / frame, zstd refused), patch override, catalogue, synthetic
 # GR2 walk without granny2.dll, Pillow-compatible DXT5, and the granny-less path (exit 3, "unavailable").
 add_executable(hairconv_all_test tests/hairconv_all_test.cpp)
@@ -402,8 +413,9 @@ add_test(NAME launcher_preparation_test COMMAND launcher_preparation_test)
 add_executable(launcher_ui_state_test tools/launcher/ui_state_test.cpp)
 add_test(NAME launcher_ui_state_test COMMAND launcher_ui_state_test)
 add_executable(launcher_web_bridge_test tools/launcher/web_bridge_test.cpp
-  tools/launcher/web_bridge.cpp tools/launcher/compatibility.cpp)
+  tools/launcher/web_bridge.cpp tools/launcher/compatibility.cpp tools/launcher/launch.cpp)
 target_compile_definitions(launcher_web_bridge_test PRIVATE UNICODE _UNICODE BG3RTX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_web_bridge_test PRIVATE advapi32)
 add_test(NAME launcher_web_bridge_test COMMAND launcher_web_bridge_test)
 add_executable(launcher_diagnostics_test tests/launcher_diagnostics_test.cpp
   tools/launcher/diagnostics.cpp tools/launcher/compatibility.cpp tools/launcher/gpu.cpp)
@@ -421,12 +433,20 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME launcher_diagnostics_fixtures COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/launcher_diagnostics_test.py $<TARGET_FILE:launcher_diagnostics_test>
     ${CMAKE_BINARY_DIR}/launcher-diagnostics-fixtures)
-  foreach(py_test launcher_version dlss5_teardown hotkey_poll post_recording rr_r11 opt_scene_jobs cons_reprojection cons_rr_math cons_shader_bounds core_resource_init layer_init_failure recording_lifecycle merge_scope host_atomics_lint queue_gates post_temporal_pair dialogue_pair_registration edge_flicker fold_progress coverage_handling ambient_table m4_promotion_gate m5_promotion_gate gi_hit_invariant gi_far_roof shader_identity shader_cache_key hit_material_blockers roof_cap assets_locate mesh_materials mesh_material_replay_audit vram_motion_gate package_licences diagnostics_package release_install release_setup reflection_toggle spec_cascade_check char_energy box_lights_art_energy hair_groom mesh_paks_offline mesh_paks_compact live_flow live_guard launcher_ui hair_validation hair_diagnostic batch_jobs_lint release_qual opt_profile water_surface_shader water_surface_gate assets_discovery qa_evidence build_config test_registration qa_detectors fg_log_audit fg_motion_gate fg_static_effects m1_coverage_log pan_artifacts pan_fg_evidence rebase_gate rotation_preflight hair_prefetch hair_patterns hair_storage hair_capture gpu_logging_gate package_runtime cpu_opt_jobs cpu_opt3_jobs compact_hit_jobs compact_rf_jobs roof_jobs replay_numeric replay_seed_gate linked_path sane_gates script_guards ps_suite merge_green camera_fade_table live_phases_cancel material_families p1_fg_plan release_lifecycle release_shader_equivalence em_roof_ab vt_alpha_masks_tool liveness)
+  foreach(py_test launcher_version gi_source dlss5_teardown hotkey_poll post_recording rr_r11 opt_scene_jobs cons_reprojection cons_rr_math cons_shader_bounds core_resource_init layer_init_failure recording_lifecycle merge_scope host_atomics_lint queue_gates post_temporal_pair dialogue_pair_registration edge_flicker fold_progress coverage_handling ambient_table m4_promotion_gate m5_promotion_gate gi_hit_invariant gi_far_roof shader_identity shader_cache_key hit_material_blockers roof_cap assets_locate mesh_materials mesh_material_replay_audit vram_motion_gate package_licences diagnostics_package release_install release_setup reflection_toggle spec_cascade_check char_energy box_lights_art_energy hair_groom mesh_paks_offline mesh_paks_compact live_flow live_guard launcher_ui hair_validation hair_diagnostic batch_jobs_lint release_qual opt_profile water_surface_shader water_surface_gate assets_discovery qa_evidence build_config test_registration qa_detectors fg_log_audit fg_motion_gate fg_static_effects m1_coverage_log pan_artifacts pan_fg_evidence rebase_gate rotation_preflight hair_prefetch hair_patterns hair_storage hair_capture gpu_logging_gate package_runtime cpu_opt_jobs cpu_opt3_jobs compact_hit_jobs compact_rf_jobs roof_jobs replay_numeric replay_seed_gate linked_path sane_gates script_guards ps_suite merge_green camera_fade_table live_phases_cancel material_families p1_fg_plan release_lifecycle release_shader_equivalence em_roof_ab vt_alpha_masks_tool liveness)
     add_test(NAME ${py_test}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/${py_test}_test.py
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     # A unittest run that skipped cases (no asset DB, no dumped GLSL, no PowerShell) shows as Skipped, not as a pass.
     set_tests_properties(${py_test}_test PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}" SKIP_REGULAR_EXPRESSION "OK \\(skipped=")
   endforeach()
+  foreach(py_test gi_1ray_qual/test_analyze tileset_qual/test_evidence)
+    get_filename_component(py_name ${py_test} DIRECTORY)
+    add_test(NAME ${py_name}_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/live_batches/${py_test}.py
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(${py_name}_test PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}")
+  endforeach()
+else()
+  message(WARNING "Python 3 not found: about 100 tooling and release tests are not registered (build.ps1 -Test refuses such a run)")
 endif()
 # Asset database loader (layer/assetdb.cpp) against data/assetdb; skips when not built.
 add_executable(se_classification_test tests/se_classification_test.cpp layer/sebridge.cpp)
@@ -436,6 +456,7 @@ add_executable(assetdb_test tests/assetdb_test.cpp layer/assetdb.cpp layer/sebri
 target_include_directories(assetdb_test PRIVATE ${VULKAN_SDK}/Include)
 target_compile_definitions(assetdb_test PRIVATE BG3RTX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME assetdb_test COMMAND assetdb_test)
+set_tests_properties(assetdb_test PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME assetdb_malformed_test COMMAND assetdb_test --malformed)
 add_executable(layer_cpu_test tests/layer_cpu_test.cpp)
 add_test(NAME layer_cpu_test COMMAND layer_cpu_test)
@@ -551,6 +572,7 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME water_audit_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/water_audit_test.py
            "${CMAKE_BINARY_DIR}" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(water_audit_test PROPERTIES SKIP_RETURN_CODE 77)
   if(BG3RTX_WATER_FS_DUMP)
     set_tests_properties(water_audit_test PROPERTIES FIXTURES_REQUIRED water_fs_patched)
   endif()
@@ -559,6 +581,10 @@ endif()
 add_executable(emissive_core_test tests/emissive_core_test.cpp core/em_policy.cpp)
 target_include_directories(emissive_core_test PRIVATE ${VULKAN_SDK}/Include)
 add_test(NAME emissive_core_test COMMAND emissive_core_test)
+# RT sun trust slot (core/sun_trust.cpp) against a fake host; gi_mv_copy source rule (common/gi_mv_source.h).
+add_executable(sun_trust_test tests/sun_trust_test.cpp core/sun_trust.cpp)
+target_include_directories(sun_trust_test PRIVATE ${VULKAN_SDK}/Include)
+add_test(NAME sun_trust_test COMMAND sun_trust_test)
 
 # Windowless, validation-enabled R11G11B10 boundary oracle (no game hooks).
 add_executable(rr_r11_fixture tools/rr_r11_fixture.cpp)

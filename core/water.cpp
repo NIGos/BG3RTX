@@ -952,6 +952,17 @@ void compose_at_lighting(VkCommandBuffer cmd, const WaterRfIn& in, VkDescriptorS
     g_st.frame = 0;
     return maybe_log_compose();
   }
+  if (!covers(cb.capacity, in.w, in.h)) {   // the record buffer is fixed for the device: no half-composed water
+    static bool logged = false;
+    if (!logged)
+      host->log("[water] compose refused: a %ux%u render needs more records than the buffer holds (%u): the game's own water "
+                "stays; rt_water_compose_mb=%d covers it after a restart", in.w, in.h, cb.capacity,
+                key_mb_for(in.w, in.h, stride_of(cb)));
+    logged = true;
+    ++g_cwin.size;
+    g_st.frame = 0;
+    return maybe_log_compose();
+  }
   if (!ensure_compose_images(in.w, in.h)) {
     ++g_cwin.size;
     g_st.frame = 0;
