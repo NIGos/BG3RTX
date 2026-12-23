@@ -82,6 +82,12 @@ $jobs[0].live_batch='fresh';$file=Join-Path $runRoot 'captures/queue/pending/for
 $grant.jobs=@(@{hash=(Get-QueueJobHash $jobs[0] $runRoot);tree=$runRoot;build=$build;runs=1});$grant | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $runRoot 'captures/queue/authorizations/fresh.json')
 Set-Content (Join-Path $runRoot 'fake_unowned_game') 'synthetic foreign process'
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts/test-queue.ps1') -DryRun -Root $runRoot -PermissionSession fake-runner
-Check ((@(Get-Content (Join-Path $runRoot 'captures/queue/results.jsonl'))).Count -eq 7) 'unowned process blocks actual release path'
+$records=@(Get-Content (Join-Path $runRoot 'captures/queue/results.jsonl') | ConvertFrom-Json)
+Check ($records.Count -eq 8 -and $records[7].job -eq 'a-command' -and $records[7].valid -eq $false -and $records[7].outcome -match '^JOB ERROR: .*[Uu]nowned') 'unowned process blocks actual release path, with an invalid record'
+Check (@($records | Where-Object {$_.job -eq 'a-command' -and $_.valid}).Count -eq 1 -and (Get-QueueDependencyBlock ([pscustomobject]@{requires_success_of=@('a-command')}) $runRoot) -match 'waiting for successful prerequisite') 'an older success does not answer for a job error'
 Check (-not(Test-Path (Join-Path $runRoot 'captures/queue/authorizations/fresh.json.state.json'))) 'unowned process did not consume scope or execute'
+# The self-update restart: never under a used receipt (its jobs would be refused and archived), and with the session kept.
+$source=Get-Content (Join-Path $repo 'scripts/test-queue.ps1') -Raw
+Check ($source.IndexOf('if (@($script:permissionStates).Count)') -gt 0 -and $source.IndexOf('if (@($script:permissionStates).Count)') -lt $source.IndexOf('restarting on the new version')) 'no self-restart after a receipt was used'
+Check ($source -match '\$again \+= @\("-PermissionSession"') 'a self-restart keeps its permission session'
 Write-Host "$count queue permission/fake-runner checks passed; scratch $root"

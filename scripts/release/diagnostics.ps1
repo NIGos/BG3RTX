@@ -116,7 +116,9 @@ function Add-Log([IO.FileInfo]$file, [string]$name) {
   $timer = [Diagnostics.Stopwatch]::StartNew()
   Assert-NoLinks $file.FullName
   $entry = $archive.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
-  $reader = New-Object IO.StreamReader($file.FullName, $utf8, $true)
+  # The running game holds its log open for writing: share that, or a report made while playing fails.
+  $source = [IO.File]::Open($file.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+  $reader = New-Object IO.StreamReader($source, $utf8, $true)
   try {
     $writer = New-Object IO.StreamWriter($entry.Open(), $utf8)
     try {

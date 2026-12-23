@@ -138,6 +138,19 @@ provider=sk-1234567890abcdefghijklmnop
         self.run_packer()
         self.assertEqual(len(list(self.install.glob("*.zip"))), 2)
 
+    def test_log_held_open_by_the_running_game(self):
+        self.fixture()
+        writer = subprocess.Popen([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+            "$f=[IO.File]::Open($env:LOG,'Append','Write','Read'); 'open'; [Console]::In.ReadLine() | Out-Null; $f.Dispose()"],
+            env=dict(os.environ, LOG=str(self.install / "bg3rtx.log")), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(writer.stdout.readline().strip(), "open")
+            self.run_packer()
+        finally:
+            writer.communicate("\n", timeout=20)
+        with self.archive() as archive:
+            self.assertIn(b"Fixture RTX", archive.read("logs/bg3rtx.log"))
+
     def test_missing_inputs_reported(self):
         self.run_packer()
         with self.archive() as archive:
