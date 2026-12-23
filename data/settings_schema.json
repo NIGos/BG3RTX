@@ -728,6 +728,19 @@
        {"id": "sign_check", "label": "Opposite sign (check)", "apply": "live", "caps": ["dlss"], "keys": {"rr_post_jitter_align": "2"}, "needs": {"rr": 1}, "migrate_from": [], "developer": true, "maturity": "developer"},
        {"id": "no_shift", "label": "No jitter shift (check)", "apply": "live", "caps": ["dlss"], "keys": {"rr_post_jitter_align": "3"}, "needs": {"rr": 1}, "migrate_from": [], "developer": true, "maturity": "developer"}
      ]},
+    {"id": "exp_gi_mv_copy", "label": "Motion-following bounce light",
+     "description": "Experimental: indirect light and reflections read the previous frame where each surface really was, so they should trail less while the camera or objects move. Unqualified.",
+     "apply": "live", "apply_note": "live", "advanced": true, "experimental": true, "developer": true,
+     "category": "Advanced", "summary": "Experimental: indirect light and reflections read the previous frame where each surface really was, so they should trail less while the camera or objects move. Unqualified.",
+     "details": "h3-gi: the core copies the game's motion vectors at the end of the velocity pass, so the lighting has them although it is recorded earlier. Look at coloured bounce light and reflections while turning the camera. The image at rest is unchanged.",
+     "cost": {"status": "Unknown", "gpu": "Unknown", "vram": "Unknown", "provenance": "No qualified measurement available."},
+     "required_on": {},
+     "required_from_choice": {},
+     "preset_values": {"low": 0, "medium": 0, "high": 0, "ultra": 0},
+     "kind": "choice", "choices": [
+       {"id": "off", "label": "Off", "apply": "live", "caps": [], "keys": {"gi_mv_copy": "0"}, "needs": {}, "migrate_from": [], "developer": false, "maturity": "developer"},
+       {"id": "on", "label": "On", "apply": "live", "caps": ["dlss"], "keys": {"gi_mv_copy": "1"}, "needs": {"gi": 1}, "migrate_from": [], "developer": false, "maturity": "developer"}
+     ]},
     {"id": "exp_rt_sun_overlap", "label": "Sun shadows beside the GI trace",
      "description": "Experimental: traces the ray-traced sun shadows at the same time as the indirect light instead of after it. Same image; may save a little GPU time. Unqualified.",
      "apply": "live", "apply_note": "live", "advanced": true, "experimental": true, "developer": true,

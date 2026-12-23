@@ -247,6 +247,18 @@ void stats_fold(uint64_t now) {
               t[6] ? 100.0 * t[15] / double(t[6]) : 0.0, 100.0 * t[17] / double(t[16]), 100.0 * t[18] / double(t[16]),
               host->cfg_int("sharc_reject_occluded", 1));
   }
+  // sharc_fine_check: coarse - fine luminance per cache hit (sharc_common.hlsli kShFineN..; sums are luminance x 256,
+  // squares x 256). scripts/qa/analyze.py (sharc_fine_reference) parses this line.
+  for (uint32_t k = 19; k <= 24; k += 5) {
+    const double pairs = double(t[k]);
+    if (pairs < 1.0) continue;
+    const double mean = (double(t[k + 1]) - double(t[k + 2])) / 256.0 / pairs, ref = double(t[k + 4]) / 256.0 / pairs;
+    const double var = (std::max)(double(t[k + 3]) / 256.0 / pairs - mean * mean, 0.0);
+    host->log("sharc stats (%u frames): fine-cell reference (cells %.1fx smaller), %s cells: %.0f pairs/frame, "
+              "coarse - fine luminance %+.6f +- %.6f (1 SE; %+.2f%% of the fine %.6f)",
+              g_sum_n, (std::max)(host->cfg_float("sharc_fine_scale", 4.0f), 1.0f), k == 19 ? "clean" : "occluded",
+              pairs / n, mean, std::sqrt(var / pairs), ref > 0.0 ? 100.0 * mean / ref : 0.0, ref);
+  }
   std::memset(g_sum, 0, sizeof g_sum);  g_sum_n = 0;
 }
 

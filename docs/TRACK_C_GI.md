@@ -68,6 +68,15 @@ only the game's own constants, so no matrices are guessed.
 - Temporal reprojection uses the motion vectors the game passes to DLSS (exposed by the NGX hook,
   `host->dlss_motion_vectors`; their pass leaves them in COLOR_ATTACHMENT layout, so they are
   transitioned around the read). Verified with `auto-run.ps1 -Move` (camera pan): no visible ghosting.
+- Motion vectors, 2026-12-23: since the validation pass below, the GI takes them only if the velocity pass was
+  recorded in the current frame. The CPU records the lighting before that pass, so in all 10 stored replay packs
+  `has_mv` is 0: bounce light, on-screen reflections and the GI history without RR read the unmoved pixel. The
+  GPU order is right (velocity before lighting in all 241 stored frames). `gi_mv_copy=1` (live, off) copies the
+  motion vectors into an image of our own at the end of the velocity pass; the lighting reads the copy. It is
+  always this frame's data on the GPU, in a known layout, and no level load can destroy it. Only the first frame
+  after a break in velocity passes runs without. Stats line: `gi: motion vectors (... has_mv 1 on N ...)`. Cost:
+  11 MB at 2560x1067, the copy not timed (the FG copy of the same image plus depth: 0.026 ms median). Live
+  A/B staged: `tools/live_batches_staged/gi_mv`. To check in game: turn the camera beside a coloured wall or water.
 - Sun contact shadows refine the game's screen-space sun shadow mask (`contact_shadows`, `cs_*`).
 
 ## Validation pass (2026-10-26)

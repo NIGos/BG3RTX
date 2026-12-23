@@ -661,6 +661,13 @@ inline constexpr Knob kKnobs[] = {
     {"no_shift", "No jitter shift (check)", kCapDlss, {{"rr_post_jitter_align", "3"}}, {{"rr", 1}}, {}, true, false, false, Apply::Live}},
    {}, {0, 0, 0, 0}, true, {}, true, "Advanced", {}, "r3-core: the non-temporal output grade samples the jittered depth of field and bloom images at uv + jitter, as the temporal one does. Opposite sign is the sign check for both. Look at hair over a blurred background in Test Dialogue3 on High."},
 
+  {"exp_gi_mv_copy", "Motion-following bounce light",
+   "Experimental: indirect light and reflections read the previous frame where each surface really was, so they should trail less while the camera or objects move. Unqualified.",
+   Kind::Choice, Apply::Live, "live", true,
+   {{"off", "Off", 0, {{"gi_mv_copy", "0"}}, {}, {}, false, false, false, Apply::Live},
+    {"on", "On", kCapDlss, {{"gi_mv_copy", "1"}}, {{"gi", 1}}, {}, false, false, false, Apply::Live}},
+   {}, {0, 0, 0, 0}, true, {}, true, "Advanced", {}, "h3-gi: the core copies the game's motion vectors at the end of the velocity pass, so the lighting has them although it is recorded earlier. Look at coloured bounce light and reflections while turning the camera. The image at rest is unchanged."},
+
   {"exp_rt_sun_overlap", "Sun shadows beside the GI trace",
    "Experimental: traces the ray-traced sun shadows at the same time as the indirect light instead of after it. Same image; may save a little GPU time. Unqualified.",
    Kind::Choice, Apply::Live, "live", true,
@@ -840,6 +847,7 @@ inline constexpr KV kDefaults[] = {
     {"gi_strength", "1.0"},
     {"gi_ao", "1.0"},
     {"gi_history", "0.1"},
+    {"gi_mv_copy", "0"},
     {"gi_debug", "0"},
     {"geo_capture", "0"},
     {"geo_timing", "0"},
