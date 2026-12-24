@@ -641,7 +641,7 @@ with image/sampler arrays owned until the call returns. Scene slots, pools and
 retirement are unchanged. Game updates still reach the driver in original order;
 tracker write bookkeeping takes one lock per call, then preserves the existing
 OMM callback and sequential copy boundary. No ABI or shader request changes.
-Historical offline checks and A/B: [codex-perf-submit2](progress/codex-perf-submit2.md).
+Historical offline checks and A/B: `codex-perf-submit2.md` (folded, see git history).
 No saving was demonstrated; no further qualification queue.
 
 ## Immutable alpha header cache candidate (2026-11-03)
@@ -657,7 +657,7 @@ the performance gate must reject a register-pressure regression.
 The production helpers pass 3,840,000 exact integer output/range checks over
 10,000 descriptor epochs in `alpha_metadata_cache_test`. This is a helper proof,
 not a full-scene alpha/replay certificate. GPU output and key-off shader identity
-receipts belong in [gpu-opt1](progress/gpu-opt1.md). Planned camp alpha saving is
+receipts belong in `gpu-opt1.md` (folded, see git history). Planned camp alpha saving is
 0.1-0.3 ms; measured saving is unknown. Check camp and S8 foliage with the prepared
 same-run OFF/ON/OFF static identity and separate 300-sample cost windows.
 

@@ -41,19 +41,16 @@ The gate table and "Not verified" below are the evidence of earlier versions.
 
 ### Candidate (built offline from main 21a3a344, lean layer, not installed, not run)
 
-| Artifact (worktree `.claude/worktrees/h3-int`) | Bytes | SHA-256 |
+| Artifact (kept in `.scratch/release/v0.9.8-beta/`; the build worktree was removed) | Bytes | SHA-256 |
 |---|---|---|
-| `dist/BG3RTX-0.9.8-beta.zip` (230 files) | 77336144 | f68fa214995f3d1ac5f9ee8f36385b81c26704f8384b583084fe576b4fea6b2c |
-| `dist/BG3RTX-0.9.8-beta-symbols.zip` (private) | 31503558 | f61bcab166a458852a39a9a2e1a9b9a543ebfe51f1115c174dac45aeb15e964e |
-| `.scratch/setup-0.9.8-beta/BG3RTX-0.9.8-beta-Setup.exe` (Inno 6.7.3, unsigned) | 57722471 | 4d0f219dd6b70e3aff656219ce0719f3f50282b7d1c1e774725879ac73202a46 |
+| `BG3RTX-0.9.8-beta-Portable.zip` (230 files; built as `dist/BG3RTX-0.9.8-beta.zip`) | 77336144 | f68fa214995f3d1ac5f9ee8f36385b81c26704f8384b583084fe576b4fea6b2c |
+| `BG3RTX-0.9.8-beta-symbols.zip` (private) | 31503558 | f61bcab166a458852a39a9a2e1a9b9a543ebfe51f1115c174dac45aeb15e964e |
+| `BG3RTX-0.9.8-beta-Setup.exe` (Inno 6.7.3, unsigned) | 57722471 | 4d0f219dd6b70e3aff656219ce0719f3f50282b7d1c1e774725879ac73202a46 |
 
 Nexus upload set (main checkout): `.scratch/release/v0.9.8-beta/` (Portable.zip = the ZIP above; Setup.zip 57223650 bytes,
 d55f2e89008ced72fb5fd921ac97c236a3a6c5dc097a3f0361af45cf609c224d). merge-green of 21a3a344: 252 of 252 tests, 0 skipped.
 Published 0.9.7-beta ZIP: 9c14cfc84aa6bc22068578b948d00dc58483d10025d7a76f368dba064799e570 (`.scratch/release/v0.9.7-beta/`).
-Older candidates: `.scratch/old_rc_7ee3f9cf_misnamed/` (the same code built as 0.9.6-beta by mistake on
-2026-11-24, never published), `.scratch/old_rc_b7532c90/` (the published 0.9.6-beta Nexus set), `.scratch/old_rc_9ae2ede3/`
-(the build the user installed and tested), `.scratch/old_rc_122493b1/`, `.scratch/old_rc_3ed4ec08/`, `.scratch/old_rc_08cb1e99/`,
-`.scratch/old_rc_745a1fff/`.
+Published 0.9.6-beta set: `.scratch/release/v0.9.6-beta/`. Older unpublished candidates were deleted on 2026-12-24.
 Since 08cb1e99 (overnight 2026-11-21, confirmed by the user 2026-11-21): `rt_hold_pack_base`, `rt_hair_header_early`,
 `rt_as_size_class`, `rt_cascade_keep_refused` are 1 in the packaged `bg3rtx.ini`; `rt_hair_groom_async` joins the RTX Hair
 On bundle; fixes: OMM working again in High and Ultra, water one-frame no-scene flips, groom BLAS overflow, groom decode

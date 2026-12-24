@@ -47,7 +47,7 @@ The script finds the latest log of each job in `captures\queue\logs`, times the 
   `dumps.json`; never PNG previews or the bloom chain: TRACK_D_LOCAL_LIGHTS 9.11). ON and each step vs the mean of
   its nearest OFF shots, two-sided against the delta in `predicted.json` (fill it and commit BEFORE queuing; empty =
   no change): pass when |d - predicted| <= t x sigma x sqrt(3/2), sigma from the OFF-OFF pairs of every lean run on
-  the save (docs/GATE_AUDIT_20261101.md S4). S6: shot-on also vs em-off-a/em-off-b (key `shot-on@em-off`).
+  the save (docs/archive/GATE_AUDIT_20261101.md S4). S6: shot-on also vs em-off-a/em-off-b (key `shot-on@em-off`).
   The script exits 1 on any failed gate (energy, plan drift, capacity). Validity also needs one trace in every
   shot window (`expect_every` event gate; m4p1 111854 lost shot-step-sun and shot-step-rf).
 - Cost: every GPU line (frame time, whole GI, gi trace, rf pass, ls, rt passes, scene build, cascade capture) ON

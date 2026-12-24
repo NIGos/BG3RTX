@@ -1000,7 +1000,7 @@ Complete-turn RT-pass GPU intervals OFF-a / ON / OFF-b: right
 no isolated compaction timer). smoke_ultra retains opaque drops 0.00 and adds
 every-window `[mem] ours` within budget. Check a long low-camera view and turns at
 S8 Water Queens House port: `[mem] ours` within budget, no new stutter/flicker.
-Full gate numbers, GI costs and source log: [progress/vram-default-on.md](progress/vram-default-on.md).
+Full gate numbers, GI costs and source log: `vram-default-on.md` (folded, see git history).
 
 ### Elastic primary capture drop regression (2026-11-02, fix-elastic-drops, offline candidate)
 
@@ -1263,7 +1263,7 @@ mutable counters, remap and submit-order publication remain under their old lock
 The existing CPU hit-material window line includes mutex wait ms and query record
 ms, both per frame across the reported window. Query record starts at row upload
 and includes join, remap and pool gather recording. See
-[progress/codex-perf-hitmat.md](progress/codex-perf-hitmat.md) for the unqueued camp
+`codex-perf-hitmat.md` (folded, see git history) for the unqueued camp
 historical A/B plan. The later no-gain verdict supersedes that plan.
 ### CPU hook state and submit matrix reuse (historical implementation, 2026-11-02)
 
@@ -1283,7 +1283,7 @@ historical A/B plan. The later no-gain verdict supersedes that plan.
 - Explicit C++ build passed; 100/100 permitted CTests passed. No live performance, GPU cost or visual gate
   measured. Conditional estimates only: 0.1-0.3 ms/frame hooks, 0.1-0.3 ms/build with repeated matrices.
   A/B: S3 camp and S8 Water Queens House, OFF/ON/OFF/ON in one session per save, qualified Ultra keys on.
-  Historical plan: [codex-perf-hooks](progress/codex-perf-hooks.md); rejected, do not queue.
+  Historical plan: `codex-perf-hooks.md` (folded, see git history); rejected, do not queue.
 
 ### Native hair load admission (hairline-band, 2026-11-03)
 
@@ -1456,7 +1456,7 @@ cpu_opt2_scene_test compares first-slot/layout/order behavior through full lists
 key toggles and capture resets; all 0 through 17 eviction ranges; and all 0 through
 4 lifetime handles. Synthetic alpha-slot and eviction-range benchmarks report CPU
 cost separately from game savings. Full validation and the prepared inn Ultra
-600-frame A/B batch are recorded in [opt-cpu2](progress/opt-cpu2.md).
+600-frame A/B batch are recorded in `opt-cpu2.md` (folded, see git history).
 
 ## CPU pre-draw cpu_opt3 (2026-11-05, qualified default 1)
 
@@ -1487,7 +1487,7 @@ spread. Qualification: inn Ultra capture total -0.24 ms/frame CPU vs OFF spread
 0.054 ms; cpu_opt3 now defaults to 1. Receipt:
 `captures/queue/logs/opt-cpu3-inn.1.055551.log.cpu.md`.
 Offline validation and final cache details are in
-[opt-cpu3](progress/opt-cpu3.md).
+`opt-cpu3.md` (folded, see git history).
 
 Offline validation: all 183 CTests pass (184.67 s). Multi-frame production-helper
 fixtures cover exact outputs and lifecycle invalidation. Synthetic row preparation

@@ -43,7 +43,7 @@ the watched queue. Pair analysis requires exact (0,0) registration against OFF
 neighbours; the every-window static-camera log gate is removed. Port character
 motion must stay within RT-sun-off noise (0.002 block luminance), with the
 nocascade gap falling to the camp level. See the batch predictions and
-[progress/fix-cascade-dialogue2.md](progress/fix-cascade-dialogue2.md).
+`fix-cascade-dialogue2.md` (folded, see git history).
 
 ## Earlier investigation
 

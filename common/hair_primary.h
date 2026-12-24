@@ -1374,7 +1374,7 @@ constexpr uint64_t kDeferredInstancedFs = 0x0ca5ee93d0f33b8cull;
 // Static hair DepthShadow FS (docs/NATIVE_HAIR.md): the sun cascade card draws (M2.2 rt_hair_groom_cascade_drop).
 constexpr uint64_t kShadowStaticFs = 0x34951669ed4b3b0full;
 
-// M2.2 (docs/RTX_HAIR_SHADOW_MAPS.md option 1): a static hair card draw in a sun cascade pass is drawn with the
+// M2.2 (docs/archive/RTX_HAIR_SHADOW_MAPS.md option 1): a static hair card draw in a sun cascade pass is drawn with the
 // depth-write-free clone (no card silhouette in the game's shadow map; the XFB capture and vertex stage unchanged)
 // when the key is on, its draw key (the index range, the same in the camera and cascade passes) is in the groom set
 // published this or the previous frame (the RT scene then holds its strands), and the clone exists.

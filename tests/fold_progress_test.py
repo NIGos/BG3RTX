@@ -35,7 +35,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         (root / "docs" / "progress").mkdir(parents=True)
-        (root / "docs" / "PROGRESS_CODEX.md").write_text(PROGRESS, encoding="utf-8")
+        (root / "docs" / "PROGRESS.md").write_text(PROGRESS, encoding="utf-8")
         frag = root / "docs" / "progress"
         (frag / "README.md").write_text("# not a fragment\n", encoding="utf-8")
         (frag / "a-branch.md").write_text("## A change (branch a, offline, 2026-11-01)\n\n- a\n", encoding="utf-8")
@@ -49,7 +49,7 @@ def main():
         check("a fragment over the line cap fails", fp.main(["--root", d, "--check"]) == 1)
         (frag / "d-long.md").unlink()
         check("fold succeeds", fp.main(["--root", d, "--main", "abc1234"]) == 0)
-        text = (root / "docs" / "PROGRESS_CODEX.md").read_text(encoding="utf-8")
+        text = (root / "docs" / "PROGRESS.md").read_text(encoding="utf-8")
         lines = text.splitlines()
         check("title line gets the new main id", lines[0] == "# BG3RTX progress - 2026-11-01 (main abc1234, ABI 25)")
         heads = [l for l in lines if l.startswith("## ")]
@@ -59,7 +59,7 @@ def main():
         check("folded fragments deleted, README kept",
               sorted(p.name for p in frag.iterdir()) == ["README.md"])
         check("no fragments: nothing to do", fp.main(["--root", d]) == 0 and
-              (root / "docs" / "PROGRESS_CODEX.md").read_text(encoding="utf-8") == text)
+              (root / "docs" / "PROGRESS.md").read_text(encoding="utf-8") == text)
     plain = fp.fold("# T (main 1234567)\n\n## Old\n- o\n", [(Path("x.md"), "## New (2026-11-01)\n- n\n")])
     check("without a decision section fragments go above the first entry",
           plain.splitlines()[2] == "## New (2026-11-01)", repr(plain))

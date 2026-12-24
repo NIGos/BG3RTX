@@ -77,7 +77,7 @@ Sun evidence, not the later combined-source gate.
 Combined candidate: 36/36 CTests and both DLLs build. After the double-rebase correction,
 219 existing entries are byte-identical to 75bb833; 10 new entries compile and
 pass SPIR-V validation.
-See the current top of PROGRESS_CODEX.md and the combined evidence artifact for
+See the current top of PROGRESS.md and the combined evidence artifact for
 final revision and counts; do not substitute historical checkpoint results.
 
 Maximum extra capture capacity at the default setting is 768 MiB, plus private

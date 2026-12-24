@@ -1,6 +1,6 @@
 # Plan M5: water (coverage gap 1)
 
-2026-10-31, docs only. Main 776441e, ABI 24. Design and gates: [P6_WATER.md](P6_WATER.md)
+2026-10-31, docs only. Main 776441e, ABI 24. Design and gates: [P6_WATER.md](archive/P6_WATER.md)
 (10-28, still valid). This file updates it to the current architecture and orders the work.
 Runs after the consolidation live batch passes and after M4.1 (HANDOFF "Next" 3).
 Live job for increment 1: [tools/live_batches/m4_m5_first/](../tools/live_batches/m4_m5_first/README.md).
@@ -271,7 +271,7 @@ M5.2 traces the same rays in 0.08-0.12 ms, so it was not ray cost.
 2026-11-03 cleanup: retire rt_water_rr_mv, rt_water_fg_mv and rt_water_glint_aa.
 Retain rt_water_rf_edge and rt_water_rr_hitdist off: their whole-water verdicts are invalid
 for reflections (wf8); re-measure with the wf8/wf9 reflection-only metric.
-See [KEY_AUDIT_20261103.md](KEY_AUDIT_20261103.md) for verdict sources and retained candidates.
+See [KEY_AUDIT_20261103.md](archive/KEY_AUDIT_20261103.md) for verdict sources and retained candidates.
 The historical measurements remain here; they do not close the reflection-specific defect in M5.3d.
 
 M5.3b screen-edge fade (`rt_water_rf_edge=0`, live, WATER_RF_EDGE on every compose variant, 2026-11-02): the

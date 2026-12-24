@@ -276,7 +276,7 @@ Specification source: Vulkan SDK 1.4.357.0 `vulkan_core.h`, `vk.xml`,
   foreign queues and stale generations retain the separate-signal path. Emissive
   and water builds do not use OMM tickets and keep their independent slot fences.
   The application fence also covers the private signal. CPU-only validation and
-  the unexecuted live plan: [codex-perf-submit2](progress/codex-perf-submit2.md).
+  the unexecuted live plan: `codex-perf-submit2.md` (folded, see git history).
 - `mark_submitted(ticket, serial)`, then `retire(ticket)` once no scene can use it,
   then `collect(completedSerial)` destroys only retired, completed resources. Serials
   are timeline values, never frame indices. `discard_unsubmitted` only after the

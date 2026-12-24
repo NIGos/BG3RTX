@@ -2,7 +2,7 @@
 
 Full pre-fold text cut from docs/PROGRESS_CODEX.md on 2026-11-20 (main 08cb1e99): the eight fragments folded that day
 (claude/final-core, final-layer, final-tools, leftovers-small, r2-core, r2-layer, r2-tools, release-prep) and the
-2026-11-15 PROGRESS they were folded into, verbatim. The condensed version is in [PROGRESS_CODEX](../PROGRESS_CODEX.md).
+2026-11-15 PROGRESS they were folded into, verbatim. The condensed version is in [PROGRESS_CODEX](../PROGRESS.md).
 
 # BG3RTX progress - 2026-11-15 (main 08cb1e99)
 

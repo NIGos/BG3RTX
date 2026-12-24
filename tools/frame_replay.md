@@ -1,6 +1,6 @@
 # Offline frame replay (GI, Ultra local shadows and default reflections)
 
-Re-run one production pass on one captured frame without the game (docs/OFFLINE_OPPORTUNITIES.md A).
+Re-run one production pass on one captured frame without the game (docs/archive/OFFLINE_OPPORTUNITIES.md A).
 Pass: `gi_hit_direct` (`shaders/gi/gi_trace_rt_hit_direct.hlsl`, base variant). It was chosen over
 `rf_hit_shade` because it reads only two sets (the GI push set and the material set 1): no box
 lights, no probes, no sky cubes, no sun set. `rf_hit_shade` needs those in the pack first.

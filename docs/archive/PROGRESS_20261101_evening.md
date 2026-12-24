@@ -1,7 +1,7 @@
 # BG3RTX progress archive - 2026-11-01 evening (verbatim)
 
 The full PROGRESS_CODEX.md as it stood at main d089b7b (17 fragments folded), before the ~150-line rewrite.
-Append-only history; the current summary is in [../PROGRESS_CODEX.md](../PROGRESS_CODEX.md).
+Append-only history; the current summary is in [../PROGRESS_CODEX.md](../PROGRESS.md).
 
 ---
 

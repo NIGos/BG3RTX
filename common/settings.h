@@ -738,7 +738,7 @@ inline constexpr Knob kKnobs[] = {
 // clang-format on
 inline constexpr int kKnobCount = int(sizeof kKnobs / sizeof kKnobs[0]);
 
-// Knob ids before the 2026-11-01 GUI rationalization (docs/GUI_AUDIT_20261101.md) and the knob and
+// Knob ids before the 2026-11-01 GUI rationalization (docs/archive/GUI_AUDIT_20261101.md) and the knob and
 // choice their "On" became. find_knob() resolves them; their keys are read back by the new knob
 // (Choice::mark), so a bg3rtx_user.ini written before still loads as the matching level.
 struct KnobAlias {

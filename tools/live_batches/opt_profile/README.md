@@ -76,7 +76,7 @@ Each job's post command writes `<log>.profile.md`. To analyze again:
 python tools/live_batches/opt_profile/analyze.py --job tools/live_batches/opt_profile/jobs/opt-profile-s8.json --log <game.log> --runner <run.runner.txt> --out <game.log.profile.md>
 ```
 
-The output has Markdown rows ready for `docs/OPTIMIZATION_20261105.md`. Review validity,
+The output has Markdown rows ready for `docs/archive/OPTIMIZATION_20261105.md`. Review validity,
 pass participation and driver compilation before copying rows there. Missing required
 costs or fewer than two complete periods produce an INVALID report and nonzero exit.
 No live measurements or runtime quality pass are claimed by this offline batch.

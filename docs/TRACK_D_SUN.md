@@ -201,7 +201,7 @@ frame. The rejected static-only fallback has been retired. No ABI/shader change;
 variant request delta 0, no new GPU pass. CPU regressions cover duplicate removal,
 distinct instances and differing origins. Visual roof coverage and dialogue
 confirmation remain pending; no game was launched. Validation details are in
-[the branch progress](progress/fix-cascade-dialogue.md).
+`fix-cascade-dialogue.md` (folded, see git history).
 
 ## Dialogue allocation follow-up (2026-11-03, READY_FOR_LIVE)
 
@@ -215,4 +215,4 @@ placement/instance constraints. Differing skinned output regions remain unmatche
 The historical static-only fallback and its planned toggle pairs were rejected;
 the default identity fix supersedes them. A key-0 counter exposes identity coverage.
 No live run or measured GPU cost; no ABI/shader edits, variant request delta 0.
-Validation: [progress/fix-cascade-dialogue2.md](progress/fix-cascade-dialogue2.md).
+Validation: `fix-cascade-dialogue2.md` (folded, see git history).

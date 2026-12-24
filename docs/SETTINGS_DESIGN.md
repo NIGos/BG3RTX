@@ -1,4 +1,4 @@
-> Superseded. These proposals are historical. See the [current release report](PROGRESS_CODEX.md).
+> Superseded. These proposals are historical. See the [current release report](PROGRESS.md).
 > Ctrl+Shift+F9 is the master RT toggle, not a menu hotkey.
 
 # User-facing settings: design study

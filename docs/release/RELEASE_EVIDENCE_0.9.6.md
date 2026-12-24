@@ -2,10 +2,10 @@
 
 Developer file. Where each number and claim of [RELEASE_NOTES_0.9.6.md](RELEASE_NOTES_0.9.6.md) and
 `nexus/changelog_0.9.6.txt` comes from. Line numbers are those at main dd24204e (2026-11-15).
-Short names: PROGRESS = `docs/PROGRESS_CODEX.md`; A14 = `docs/archive/PROGRESS_CODEX_2026-11-14.md`;
+Short names: PROGRESS = `docs/PROGRESS.md`; A14 = `docs/archive/PROGRESS_CODEX_2026-11-14.md`;
 A11 = `docs/archive/PROGRESS_CODEX_2026-11-11.md`; HAIR = `docs/RTX_HAIR_PRIMARY.md`;
 HANDOUT = `docs/SCENE_HANDOUT_DESIGN.md`; HANDOFF = `docs/HANDOFF_SESSION.md`;
-A21 = `docs/archive/PROGRESS_CODEX_2026-11-21.md` (line numbers at main 37ff925d); UX = `docs/LAUNCHER_UX_REVIEW.md`.
+A21 = `docs/archive/PROGRESS_CODEX_2026-11-21.md` (line numbers at main 37ff925d); UX = `docs/archive/LAUNCHER_UX_REVIEW.md`.
 
 Baseline: the published 0.9.5-beta package is commit cb2d03f2 (2026-11-09 15:08, `VERSION.txt` of
 `.scratch/release/v0.9.5-beta/pkg`). 81 first-parent commits follow it on main.

@@ -401,7 +401,7 @@ static Map on_map(const Knob& k, int c) {
   return m;
 }
 
-// Keys every GUI entry wrote before the 2026-11-01 rationalization (docs/GUI_AUDIT_20261101.md):
+// Keys every GUI entry wrote before the 2026-11-01 rationalization (docs/archive/GUI_AUDIT_20261101.md):
 // each must still be written by a knob or be listed in kAutomaticKeys (no orphan key).
 static const char* const kOldKnobKeys[] = {
     "rt_cascade_casters", "ls_box", "ls_k", "ls_rest_samples", "rt_native_scalp",

@@ -1,6 +1,6 @@
 # Staged live batches
 
-Jobs prepared outside every watched inbox (AGENTS.md, "Autonomous rendering program"). Nothing here is queued.
+Jobs prepared outside every watched inbox (AGENTS.md, "Live tests"). Nothing here is queued.
 A job goes to `captures/queue/pending` only after the user's go for that batch, and after
 `py -3 tools/live_batches/live_flow.py --frozen tools/live_batches_staged/<batch>` reports 0 failing.
 Regenerate a job from its `make_job.py` / `make_jobs.py` before use: the committed JSON is the last generated state.
