@@ -1,7 +1,7 @@
 # Nexus beta checklist
 
 Developer checklist. Player instructions: [README.md](README.md).
-This is not release approval. [Offline status](RELEASE_OFFLINE_STATUS.md) records receipts and owner questions.
+This is not release approval. [Offline status](../archive/RELEASE_OFFLINE_STATUS.md) records receipts and owner questions.
 Final controls: [contract](CONTROL_CONTRACT.md). Later qualification receipts supersede its old wf9 hold.
 
 ## Release configuration and evidence
@@ -80,7 +80,7 @@ reports and previous-version lifecycle backups remain. Direct lifecycle calls ke
 ## Owner sign-off
 
 - [x] Answer the licence, NVIDIA notification, game-data rights and Microsoft runtime questions
-  in [offline status](RELEASE_OFFLINE_STATUS.md). Notices do not grant game-data redistribution.
+  in [offline status](../archive/RELEASE_OFFLINE_STATUS.md). Notices do not grant game-data redistribution.
 - [ ] Approve explicit deferral of the unqualified backlog and define supported hardware/content.
 - [ ] Review the final archive, README, known issues and deciding evidence before distribution.
 - [x] Distribution channel (user decision 2026-11-21): publishing is an upload to Nexus Mods only (Files tab).

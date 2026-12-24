@@ -765,7 +765,7 @@ The readback retains 32 UV pairs, not raw positions/indices/full UVs; fixing
 publication requires bounded raw attribute readback/decoding with write
 invalidation, followed by the unchanged recipe/cull/resource/basis gates.
 
-The log audit in tools/mesh_paks_compact_audit.py accepts --log. Its retained
+The log audit (tool and pak data removed 2026-12-24) accepted --log. Its retained
 publish-audit.json finds 286 completed readbacks: 46 unique, 229 missing and
 11 ambiguous. All 229 missing completions have a catalogue count bucket;
 their UV key failed, but the log cannot distinguish absent mesh from changed

@@ -201,7 +201,7 @@ Wait targets and lifetime safeguards are retained. The ratio is an SDK reported
 presentation count per rendered present, not a scanout measurement.
 
 The one later explicitly authorized live check is described in
-[the progress fragment](../progress/fgx3.md): hold focus through x2/x3/x2 in one
+`fgx3.md` (folded, see git history): hold focus through x2/x3/x2 in one
 real Ultra + NR run, verify successful publication and stable SDK multipliers,
 and measure destroy-wait total/max ms alongside any pauses. Actual display
 cadence needs display-change timing. Until then, stutter improvement and GPU

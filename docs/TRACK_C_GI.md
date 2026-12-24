@@ -243,7 +243,7 @@ Code, key, settings, specialization wiring, two requests and feature tests are r
 SpecId 1034 is retired, never reuse. Requests return to 125. Paired replay remains.
 The cleaned ordinary shaders are byte-identical to main for all 215 unique requests.
 Cleanup full build and all 191 CTests pass (158.05 s).
-See [sunwave](progress/sunwave.md) for retained receipts and current checks.
+See `sunwave.md` (folded, see git history) for retained receipts and current checks.
 
 ## Far GI cost split, 2026-11-05
 
@@ -690,7 +690,7 @@ the gain is from spill reduction. Every preset and release policy force 1;
 `dev=1` retains raw `rt_compact_hit_state=0` for in-run A/B at the inn.
 Default-OFF shader requests retain release equivalence; the default spec
 value is now 1. Shader request delta remains 0.
-See [branch evidence](progress/gi-livestate.md) for timings/spreads and
+See `gi-livestate.md` (folded, see git history) for timings/spreads and
 [offline commands](../tools/frame_replay.md) for statistics and exact comparisons.
 
 

@@ -1,6 +1,6 @@
-"""Fold branch progress fragments into docs/PROGRESS_CODEX.md (run by the coordinator after merges).
+"""Fold branch progress fragments into docs/PROGRESS.md (run by the coordinator after merges).
 
-Branches do not edit docs/PROGRESS_CODEX.md (28 commits touched it in one day and every merge
+Branches do not edit docs/PROGRESS.md (28 commits touched it in one day and every merge
 conflicted there). A branch writes its entry to docs/progress/<branch>.md instead, one file per
 branch ("/" in the branch name becomes "-"), in the PROGRESS entry format:
 
@@ -83,7 +83,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     root = Path(a.root)
     folder = root / "docs" / "progress"
-    progress = root / "docs" / "PROGRESS_CODEX.md"
+    progress = root / "docs" / "PROGRESS.md"
     paths = fragments(folder) if folder.exists() else []
     items = [(p, p.read_text(encoding="utf-8")) for p in paths]
     errs = [e for p, t in items for e in problems(p, t)]

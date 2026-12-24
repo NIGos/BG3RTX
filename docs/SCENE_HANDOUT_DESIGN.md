@@ -24,7 +24,7 @@ read 0.2 to 0.4 ms lower in one rerun (8.8). Compatibility, the qualification ru
 - What the wait contains: (a) the rest of the game's G-buffer recording after the lighting thread reaches the
   RT passes, plus our per-draw capture hooks on that thread; (b) our capture end -> commit path. No log in
   captures/ has a `[cpu] scene build recording` line any more (logs pruned after the 11-07 format). The last
-  numbers (docs/PERF_AUDIT_CPU.md E6/E7, sw2/sw3 2026-11-02): capture end -> commit 1.504 / 0.796 ms, of which
+  numbers (docs/archive/PERF_AUDIT_CPU.md E6/E7, sw2/sw3 2026-11-02): capture end -> commit 1.504 / 0.796 ms, of which
   scene lock wait 0.000, scene_prepare 0.076; BLAS keys 0.466 / 0.100, TLAS instances 0.275 / 0.241,
   convert recording 0.040 / 0.050, AS command recording 0.447 / 0.158 ms. So (b) is 0.8-1.5 ms; (a), the
   game's own recording, is the other 2-6 ms and only a handout can remove it.

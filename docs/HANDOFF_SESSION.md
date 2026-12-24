@@ -1,6 +1,6 @@
-# Session handoff - 2026-12-23 (hunt round 3 merged, game updated, 0.9.7-beta published, 0.9.8-beta in preparation)
+# Session handoff - 2026-12-24 (0.9.7-beta published, 0.9.8-beta built and waiting for its live batch, repo cleaned)
 
-Read [PROGRESS_CODEX.md](PROGRESS_CODEX.md) first (top: round 3 and the decisions in force).
+Read [PROGRESS.md](PROGRESS.md) first (top: round 3 and the decisions in force).
 Release check: [RC_CHECK](release/RC_CHECK.md). Design and history: [RTX_HAIR_PRIMARY](RTX_HAIR_PRIMARY.md) 6g-6k,
 [SCENE_HANDOUT_DESIGN](SCENE_HANDOUT_DESIGN.md) section 8. Main with round 3: 0c2198b2 plus docs, ABI 31.
 
@@ -93,10 +93,11 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 
 ## Housekeeping
 
-- 11 remote branches are not in main. Close or keep: PROGRESS, "Could be closed or deleted" (one reason each); the user decides.
-- About 45 worktrees under `.claude/worktrees/`, most of merged branches. `scripts/remove-worktree.ps1 -Name <folder>` now
-  refuses uncommitted or unpushed work unless `-Discard` is given.
-- Superseded data that could be deleted (2.2 GB in `data/assetdb`): same place.
+- Cleaned on 2026-12-24 (PROGRESS). Branches left besides main: `claude/roof-moving-shadow`, `claude/hair-edge-still-2` (both
+  READY_FOR_LIVE) and `anim-materials`. Closed unmerged branches and the old stash: `.scratch/branch-backup-20261224/`
+  (`unmerged.bundle`, `all-refs.txt`). A merged branch and its worktree are removed right after the merge.
+- Release sets with their private symbols: `.scratch/release/v0.9.5-beta` to `v0.9.8-beta`.
+- Replay packs kept in `.claude/worktrees/test-main/captures/replay-*` (20 GB): tests and gates read some of them.
 - `test-main` is used by merge-green; keep. `scripts/test-tree.ps1 -SkipBuild` builds when its last good build has other sources.
 - E: is a mounted disk: read free space with `Get-Volume -FilePath`, not drive E:.
 
@@ -110,7 +111,7 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 - A spirv-opt crash prints nothing: the equivalence gate now names it. Do not rerun an exhaustive cross blindly.
 - Check blobs over 20 MB before every commit and merge. Generated files stay in `.scratch/`.
 - Never run builds or merge-green while the user plays (`captures/queue/USER_PLAYING` or bg3.exe running).
-- Follow [AGENTS.md](../AGENTS.md): never saves, backups in D:\BG3_Tools, force-push or snapshot tags;
+- Follow [AGENTS.md](../AGENTS.md): never saves, force-push or tags;
   remove worktrees only with scripts/remove-worktree.ps1; launch the game only via scripts/test-queue.ps1.
 
 ## Open for the user
@@ -121,4 +122,3 @@ Kept off: `gi_far_roof_emission` (PT CLOSER, but +0.7-1 ms GI/RT in Dialogue1; u
 3. Does RTX Hair go On in a preset? Unconverted styles: convert them or accept cards.
 4. 4K native: Water lighting needs about 330 MB more VRAM (`rt_water_compose_mb=253`); today it keeps the game's water and logs it.
    Raise the buffer automatically or not?
-5. The branches, worktrees and old data listed under Housekeeping: keep or remove.

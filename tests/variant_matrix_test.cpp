@@ -1,4 +1,4 @@
-// Combination matrix of the experimental keys (docs/GATE_AUDIT_20261101.md "Silent degradations").
+// Combination matrix of the experimental keys (docs/archive/GATE_AUDIT_20261101.md "Silent degradations").
 // For every pair of keys (the raw keys of the Experimental knobs of common/settings.h plus the water,
 // hit-material, box, D-LS and GI keys below), each variant-routed pass either has the shader variant
 // it requests (shaders/variants.txt, compiled by tools/compile_shaders.py) or skips through the one

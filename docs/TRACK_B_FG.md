@@ -251,7 +251,7 @@ required reduction is unproved. Key stays default-off; no merge. No SDK focus
 disable/crash exception; invalid-handle teardown followed deliberate game close.
 Next qualify relative background rotation, then repeat sustained FG-on A/B.
 Source logs p1-fg-{static-effects.1.152122,motion-matrix.1.153616}; details and
-phase numbers in docs/evidence/p1-fg-live-20261029.json and PROGRESS_CODEX.md.
+phase numbers in docs/evidence/p1-fg-live-20261029.json and PROGRESS.md.
 
 
 ## P1 FG-on deciding matrix — 2026-10-29, queued preparation
@@ -270,7 +270,7 @@ are required: requesting FG on is insufficient. A static same-view job first
 checks sun/local/GI/reflection/RR parity through debug captures and counters.
 Both keys stay default-off until deciding evidence exists. Reflex/TLAS timing
 causation is unproved; no Reflex path change was made. Details and expected
-report paths are at the top of PROGRESS_CODEX.md.
+report paths are at the top of PROGRESS.md.
 
 ## P2 watched-image retirement candidate — 2026-10-29, unmeasured
 

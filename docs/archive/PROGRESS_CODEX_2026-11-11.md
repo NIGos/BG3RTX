@@ -2363,7 +2363,7 @@ Run `pl1-s8-small-heads.1.211046` (S8 zoomed out, static camera, off / small kee
 - Analyzed image outputs removed safely; original packs, frozen input caches, shader hashes, counters, logs and CSV remain.
 
 ## SER feasibility study (branch ser-study, FEASIBLE_OFFLINE, 2026-11-05)
-- Report: [SER_FEASIBILITY_20261105](../SER_FEASIBILITY_20261105.md). No game, queue or Git commands.
+- Report: [SER_FEASIBILITY_20261105](SER_FEASIBILITY_20261105.md). No game, queue or Git commands.
 - RTX 5090 driver 621.14 advertises NV rev 1 and EXT rev 2 SER; EXT feature true, reordering hint REORDER.
 - No SER in compute: both routes require raygen. EXT query-to-hit-object conversion does not remove that limit.
 - SDK DXC 1.9.0.5399 compiles/validates explicit NV and EXT hit-object/reorder SPIR-V intrinsics.

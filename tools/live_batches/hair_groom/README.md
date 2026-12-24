@@ -6,7 +6,7 @@ secondary rays without changing the character energy? Predictions (committed bef
 Requires on the test PC: `data/assetdb/hair_grooms/<index id>.hgrm` for Shadowheart's hair, LOD0 (e602d25d6dd783bb)
 and LOD1 (a97c222a4f2c0dda: the game draws LOD1 at camp distances; the 10:40 run matched nothing), generated from the
 user's paks (never shipped): `python -m tools.hair_groom.asset --gltf <LSLib export of HAIR_HUM_F_Shadowheart_Spring.GR2>`
-(the LSLib glTF export is the one in docs/RTX_HAIR_FEASIBILITY.md). And this branch merged into the test tree.
+(the LSLib glTF export is the one in docs/archive/RTX_HAIR_FEASIBILITY.md). And this branch merged into the test tree.
 
 Job (one foreground launch, `py -3 make_job.py`, plan `plans/hg_plan.json`, 255 s): `hg2-dialogue1-fg2`
 (`Test Dialogue1`: the only save where the 11:03 rerun saw Shadowheart's hair, LOD1, 6009 indices). The camp job

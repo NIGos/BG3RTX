@@ -104,7 +104,7 @@ Change them on the launcher's **Hotkeys** page.
 
 BG3RTX is free software under **GPL-3.0-or-later** with an additional permission for the NVIDIA SDK libraries it
 ships: [LICENSE](LICENSE), [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md). Third-party components and their licences
-are in [THIRD_PARTY.md](THIRD_PARTY.md). This repository (https://github.com/NIGos/BG3RTX) is the complete source code. `granny2.dll` is never shipped or downloaded: the optional "Convert all
+are in [THIRD_PARTY.md](docs/release/THIRD_PARTY.md). This repository (https://github.com/NIGos/BG3RTX) is the complete source code. `granny2.dll` is never shipped or downloaded: the optional "Convert all
 styles" for RTX Hair needs a copy you provide. NVIDIA, GeForce RTX and DLSS are trademarks of NVIDIA Corporation.
 BG3RTX is not made, endorsed or supported by NVIDIA or Larian Studios.
 
@@ -118,7 +118,7 @@ development environment with MSVC, Ninja and the Vulkan SDK:
 ```
 
 Start with [the session handoff](docs/HANDOFF_SESSION.md) and
-[the progress report](docs/PROGRESS_CODEX.md). Read [the architecture](docs/ARCHITECTURE.md)
+[the progress report](docs/PROGRESS.md). Read [the architecture](docs/ARCHITECTURE.md)
 for the host/core boundary, [QA](docs/QA.md) for checks and [the docs index](docs/README.md)
 for effect designs.
 
